@@ -28,9 +28,11 @@ struct UserProfileView: View {
 
                     Divider()
 
-                    aiConfigurationSection
+                    if FeatureFlags.aiRecipeGeneration {
+                        aiConfigurationSection
 
-                    Divider()
+                        Divider()
+                    }
 
                     systemSection
                 }
@@ -54,6 +56,27 @@ struct UserProfileView: View {
         }
         .sheet(isPresented: $viewModel.isPresentingInvitesView) {
             InvitesView()
+        }
+        .alert(
+            NSLocalizedString("Delete Account?", comment: "Account deletion confirmation title"),
+            isPresented: $viewModel.isPresentingDeleteAccountConfirmation
+        ) {
+            Button(
+                NSLocalizedString("Delete Account", comment: "Confirm account deletion"),
+                role: .destructive
+            ) {
+                viewModel.isPresentingDeleteAccountSheet = true
+            }
+            Button(NSLocalizedString("Cancel", comment: "Cancel button"), role: .cancel) {}
+        } message: {
+            Text(
+                NSLocalizedString(
+                    "This permanently deletes your account and all associated data. This action cannot be undone.",
+                    comment: "Account deletion confirmation message"
+                ))
+        }
+        .sheet(isPresented: $viewModel.isPresentingDeleteAccountSheet) {
+            DeleteAccountSheet(viewModel: viewModel)
         }
         .toast(messages: $viewModel.toastMessages)
         .onAppear {
@@ -317,6 +340,37 @@ struct UserProfileView: View {
                     Image(systemName: "chevron.right")
                         .foregroundColor(.secondary)
                         .font(.caption)
+                }
+                .padding(.vertical, 5)
+            }
+            .buttonStyle(PlainButtonStyle())
+
+            Button(action: {
+                viewModel.signOut()
+            }) {
+                HStack {
+                    Image(systemName: "rectangle.portrait.and.arrow.right")
+                        .foregroundColor(.accentColor)
+                    Text(
+                        NSLocalizedString("Sign Out", comment: "Sign out button")
+                    )
+                    Spacer()
+                }
+                .padding(.vertical, 5)
+            }
+            .buttonStyle(PlainButtonStyle())
+
+            Button(action: {
+                viewModel.isPresentingDeleteAccountConfirmation = true
+            }) {
+                HStack {
+                    Image(systemName: "person.crop.circle.badge.minus")
+                        .foregroundColor(.red)
+                    Text(
+                        NSLocalizedString("Delete Account", comment: "Delete account button")
+                    )
+                    .foregroundColor(.red)
+                    Spacer()
                 }
                 .padding(.vertical, 5)
             }

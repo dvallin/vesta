@@ -13,21 +13,24 @@ extension TodoEvent {
         return dto
     }
 
-    /// Updates the TodoEvent from a DTO (dictionary)
-    func update(from dto: [String: Any]) {
-        if let eventTypeRaw = dto["eventType"] as? String,
-            let eventType = TodoEventType(rawValue: eventTypeRaw)
-        {
-            self.eventType = eventType
-        }
-        if let completedAt = dto["completedAt"] as? Date {
-            self.completedAt = completedAt
-        }
-        if dto.keys.contains("previousDueDate") {
-            self.previousDueDate = dto["previousDueDate"] as? Date
-        }
-        if dto.keys.contains("previousRescheduleDate") {
-            self.previousRescheduleDate = dto["previousRescheduleDate"] as? Date
-        }
+    /// Creates a TodoEvent from a DTO (Data Transfer Object).
+    ///
+    /// Strict parsing: events with an unknown `eventType` or a missing
+    /// `completedAt` are rejected instead of being completed with fabricated
+    /// defaults — events feed the streak logic, so invented timestamps or
+    /// misclassified types would corrupt it.
+    static func fromDTO(_ data: [String: Any], todoItem: TodoItem?) -> TodoEvent? {
+        guard let eventTypeRaw = data["eventType"] as? String,
+            let eventType = TodoEventType(rawValue: eventTypeRaw),
+            let completedAt = data["completedAt"] as? Date
+        else { return nil }
+
+        return TodoEvent(
+            eventType: eventType,
+            completedAt: completedAt,
+            todoItem: todoItem,
+            previousDueDate: data["previousDueDate"] as? Date,
+            previousRescheduleDate: data["previousRescheduleDate"] as? Date
+        )
     }
 }

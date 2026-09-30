@@ -9268,6 +9268,83 @@
           }
         }
       }
+    },
+    "Sign Out" : {
+      "comment" : "Sign out button",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abmelden"
+          }
+        }
+      }
+    },
+    "Delete Account" : {
+      "comment" : "Delete account button",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Account löschen"
+          }
+        }
+      }
+    },
+    "Delete Account?" : {
+      "comment" : "Account deletion confirmation title",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Account löschen?"
+          }
+        }
+      }
+    },
+    "This permanently deletes your account and all associated data. This action cannot be undone." : {
+      "comment" : "Account deletion confirmation message",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dadurch werden dein Account und alle zugehörigen Daten endgültig gelöscht. Diese Aktion kann nicht rückgängig gemacht werden."
+          }
+        }
+      }
+    },
+    "Enter your password to permanently delete your account and all associated data. This action cannot be undone." : {
+      "comment" : "Account deletion explanation",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib dein Passwort ein, um deinen Account und alle zugehörigen Daten endgültig zu löschen. Diese Aktion kann nicht rückgängig gemacht werden."
+          }
+        }
+      }
+    },
+    "Sign out failed" : {
+      "comment" : "Sign out error toast",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abmeldung fehlgeschlagen"
+          }
+        }
+      }
+    },
+    "No account is currently signed in." : {
+      "comment" : "Account deletion error",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es ist kein Account angemeldet."
+          }
+        }
+      }
     }
   },
   "version" : "1.1"

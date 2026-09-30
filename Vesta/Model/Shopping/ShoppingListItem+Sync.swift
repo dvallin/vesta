@@ -38,7 +38,9 @@ extension ShoppingListItem {
         if data.keys.contains("expireAt") {
             self.expireAt = data["expireAt"] as? Date
         }
-        self.isShared = data["isShared"] as? Bool ?? false
+        if let isShared = data["isShared"] as? Bool {
+            self.isShared = isShared
+        }
 
         if let name = data["name"] as? String {
             self.name = name

@@ -46,7 +46,9 @@ extension TodoItem {
         if dto.keys.contains("expireAt") {
             self.expireAt = dto["expireAt"] as? Date
         }
-        self.isShared = dto["isShared"] as? Bool ?? false
+        if let isShared = dto["isShared"] as? Bool {
+            self.isShared = isShared
+        }
 
         if let title = dto["title"] as? String {
             self.title = title
@@ -84,7 +86,14 @@ extension TodoItem {
             }
         }
         if dto.keys.contains("recurrenceInterval") {
-            self.recurrenceInterval = dto["recurrenceInterval"] as? Int
+            if let interval = dto["recurrenceInterval"] as? Int,
+                TodoItem.isValidRecurrenceInterval(interval)
+            {
+                self.recurrenceInterval = interval
+            } else {
+                // Sanitize invalid (0/negative) or absent intervals coming from sync
+                self.recurrenceInterval = nil
+            }
         }
         if dto.keys.contains("repeatOn") {
             if let repeatOnRaw = dto["repeatOn"] as? [String] {
@@ -98,22 +107,9 @@ extension TodoItem {
         if let eventsDTOs = dto["events"] as? [[String: Any]] {
             self.events.removeAll()
             for eventDTO in eventsDTOs {
-                let eventType: TodoEventType
-                if let eventTypeRaw = eventDTO["eventType"] as? String,
-                    let parsedType = TodoEventType(rawValue: eventTypeRaw)
-                {
-                    eventType = parsedType
-                } else {
-                    eventType = .completed
+                if let event = TodoEvent.fromDTO(eventDTO, todoItem: self) {
+                    self.events.append(event)
                 }
-                let event = TodoEvent(
-                    eventType: eventType,
-                    completedAt: eventDTO["completedAt"] as? Date ?? Date(),
-                    todoItem: self,
-                    previousDueDate: eventDTO["previousDueDate"] as? Date,
-                    previousRescheduleDate: eventDTO["previousRescheduleDate"] as? Date
-                )
-                self.events.append(event)
             }
         }
     }

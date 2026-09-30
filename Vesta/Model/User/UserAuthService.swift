@@ -221,6 +221,12 @@ class UserAuthService: ObservableObject {
                                         "Firestore user document created for \(firebaseUser.uid)"
                                     )
                                 }
+                                // Always ensure the public directory entry exists
+                                // (self-healing for accounts created before the
+                                // userDirectory collection was introduced)
+                                try await db.collection("userDirectory")
+                                    .document(firebaseUser.uid)
+                                    .setData(user.directoryDTO())
                             } catch {
                                 self.logger.error(
                                     "Failed to create or check Firestore user document: \(error.localizedDescription)"

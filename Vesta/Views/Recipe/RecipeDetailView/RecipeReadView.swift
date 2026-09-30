@@ -66,7 +66,7 @@ struct RecipeReadView: View {
                         )
                         .foregroundColor(recipe.isFavorite ? .red : .secondary)
                     }
-                    if APIKeyManager.hasAPIKey {
+                    if FeatureFlags.aiRecipeGeneration, APIKeyManager.hasAPIKey {
                         Button {
                             isPresentingGenerationView = true
                         } label: {

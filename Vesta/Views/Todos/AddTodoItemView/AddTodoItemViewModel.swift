@@ -54,6 +54,13 @@ import SwiftUI
             showingValidationAlert = true
             return
         }
+        guard TodoItem.isValidRecurrenceInterval(recurrenceInterval) else {
+            validationMessage = NSLocalizedString(
+                "Repeat interval must be at least 1",
+                comment: "Validation error for invalid recurrence interval")
+            showingValidationAlert = true
+            return
+        }
         guard modelContext != nil else {
             validationMessage = NSLocalizedString(
                 "Environment not configured",

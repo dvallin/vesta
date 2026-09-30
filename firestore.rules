@@ -1,7 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Helper function to check if a user is authenticated
+
     function isAuthenticated() {
       return request.auth != null;
     }
@@ -14,7 +14,8 @@ service cloud.firestore {
     // Helper function to check if the current user is in the friend list of the owner
     function isFriend(userId) {
       return isAuthenticated() &&
-             request.auth.uid in get(/databases/$(database)/documents/users/$(userId)).data.friendIds;
+             request.auth.uid in get(/databases/$(database)/documents/users/$(userId))
+               .data.get('friendIds', []);
     }
 
     // Helper function to check if an entity is shared
@@ -22,54 +23,115 @@ service cloud.firestore {
       return data.isShared == true;
     }
 
-    // Allow any authenticated user to list/query users for search functionality
+    // --- Cross-user invite/friend write validators (only evaluated on update) ---
+
+    // Elements added to a list field by this write (rules.List.removeAll keeps the
+    // result a List, so single elements stay inspectable via [0]).
+    function addedItems(field) {
+      return request.resource.data.get(field, []).removeAll(resource.data.get(field, []));
+    }
+
+    // Elements removed from a list field by this write.
+    function removedItems(field) {
+      return resource.data.get(field, []).removeAll(request.resource.data.get(field, []));
+    }
+
+    // Non-owners may only ADD themselves, and only when the same write consumes a
+    // matching sent invite addressed to them (acceptInvite on the sender's doc).
+    function validFriendIdsChange(userId) {
+      let added = addedItems('friendIds');
+      let removedInvites = removedItems('sentInvites');
+      return removedItems('friendIds').size() == 0
+        && (added.size() == 0
+            || (added.size() == 1
+                && added[0] == request.auth.uid
+                && removedInvites.size() == 1
+                && removedInvites[0].senderUid == userId
+                && removedInvites[0].recipientUid == request.auth.uid));
+    }
+
+    // Non-owners may only REMOVE invites addressed to them (accept/decline on the sender's doc).
+    function validSentInvitesChange(userId) {
+      let added = addedItems('sentInvites');
+      let removed = removedItems('sentInvites');
+      return added.size() == 0
+        && (removed.size() == 0
+            || (removed.size() == 1
+                && removed[0].recipientUid == request.auth.uid));
+    }
+
+    // Non-owners may only ADD a single invite they send to this doc's owner (sendInvite).
+    function validReceivedInvitesChange(userId) {
+      let added = addedItems('receivedInvites');
+      let removed = removedItems('receivedInvites');
+      return removed.size() == 0
+        && (added.size() == 0
+            || (added.size() == 1
+                && added[0].senderUid == request.auth.uid
+                && added[0].recipientUid == userId));
+    }
+
+    // Cross-user writes are limited to the invite/friend handshake: only the four
+    // handshake fields may change, and each must change in a permitted way.
+    function validCrossUserUpdate(userId) {
+      return isAuthenticated()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['friendIds', 'sentInvites', 'receivedInvites', 'lastModified'])
+        && validFriendIdsChange(userId)
+        && validSentInvitesChange(userId)
+        && validReceivedInvitesChange(userId);
+    }
+
     match /users/{userId} {
-      // Allow queries on the users collection for search
-      allow list: if isAuthenticated();
+      // Only owner and friends can read a user document (full document).
+      // Strangers get nothing: security rules are not projections, so any readable
+      // field means the whole document is returned.
+      allow get: if isOwner(userId) || isFriend(userId);
 
-      // Allow reading specific user profiles
-      allow get: if isAuthenticated() && (
-        // Full access for owner first, then friends
-        isOwner(userId) || (
-          isFriend(userId) ||
-          // Limited fields for other authenticated users (for search)
-          (request.resource == null &&
-           (resource.data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'isShared']) ||
-            resource.data.keys().hasAll(['uid', 'email', 'displayName'])))
-        )
-      );
-
-      // Allow owner to modify their profile
-      // Also allow authenticated users to update specific fields for invite/friend operations
-      allow update: if isOwner(userId) ||
-                    (isAuthenticated() &&
-                     request.resource.data.diff(resource.data).affectedKeys().hasOnly(['friendIds', 'sentInvites', 'receivedInvites', 'lastModified']));
+      // No listing/querying of user documents. User search uses userDirectory.
+      allow list: if false;
 
       // Only owner can create or delete their profile
       allow create, delete: if isOwner(userId);
+
+      // Owner can modify their profile; other users can only perform the
+      // constrained invite/friend handshake writes validated above.
+      allow update: if isOwner(userId) || validCrossUserUpdate(userId);
 
       // Entities subcollection
       match /entities/{entityId} {
         // Owner and friends (if shared) can read
         allow read: if isOwner(userId) || (isFriend(userId) && isShared(resource.data));
 
-        // Only owner can write (create, update, delete)
-        allow write: if isOwner(userId);
+        // Only owner can create or delete
+        allow create, delete: if isOwner(userId);
 
-        // Friends can update shared entities if:
+        // Owner can always update. Friends can update shared entities if:
         // 1. The entity is already shared
         // 2. The update maintains the shared status
         // 3. The ownerId remains unchanged
-        allow update: if isFriend(userId) &&
-                       isShared(resource.data) &&
-                       request.resource.data.isShared == true &&
-                       request.resource.data.ownerId == resource.data.ownerId;
+        allow update: if isOwner(userId) ||
+          (isFriend(userId) &&
+           isShared(resource.data) &&
+           request.resource.data.isShared == true &&
+           request.resource.data.ownerId == resource.data.ownerId);
       }
     }
 
-    // Additional utility rules
+    // Public, searchable user directory. Contains only non-sensitive profile
+    // fields; the write rule guarantees nothing else can ever be stored here.
+    match /userDirectory/{userId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isOwner(userId)
+        && request.resource.data.keys().hasOnly(
+             ['uid', 'email', 'displayName', 'photoURL',
+              'emailLowercase', 'displayNameLowercase'])
+        && request.resource.data.uid == userId;
+      allow delete: if isOwner(userId);
+    }
+
+    // Default deny
     match /{document=**} {
-      // Default deny
       allow read, write: if false;
     }
   }

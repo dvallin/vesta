@@ -50,7 +50,9 @@ extension Recipe {
         if let createdAt = data["createdAt"] as? Date {
             self.createdAt = createdAt
         }
-        self.isShared = data["isShared"] as? Bool ?? false
+        if let isShared = data["isShared"] as? Bool {
+            self.isShared = isShared
+        }
 
         if let title = data["title"] as? String {
             self.title = title
@@ -63,21 +65,18 @@ extension Recipe {
         if data.keys.contains("seasonality") {
             if let seasonalityRaw = data["seasonality"] as? String {
                 self.seasonality = Seasonality(rawValue: seasonalityRaw)
-            } else if data.keys.contains("seasonality") {
+            } else {
                 self.seasonality = nil
             }
         }
 
-        if let mealTypesRaw = data["mealTypes"] as? [String] {
-            self.mealTypes = mealTypesRaw.compactMap { MealType(rawValue: $0) }
-        } else {
-            self.mealTypes = []
+        if data.keys.contains("mealTypes") {
+            self.mealTypes =
+                (data["mealTypes"] as? [String])?.compactMap { MealType(rawValue: $0) } ?? []
         }
 
-        if let tags = data["tags"] as? [String] {
-            self.tags = tags
-        } else {
-            self.tags = []
+        if data.keys.contains("tags") {
+            self.tags = data["tags"] as? [String] ?? []
         }
 
         if let servings = data["servings"] as? Int {
@@ -100,22 +99,26 @@ extension Recipe {
             self.notes = notes
         }
 
-        // Process ingredients from data
-        self.ingredients.removeAll()
-        if let ingredients = data["ingredients"] as? [[String: Any]] {
-            for ingredientData in ingredients {
-                if let ingredient = Ingredient.fromDTO(ingredientData, recipe: self) {
-                    self.ingredients.append(ingredient)
+        // Process ingredients from data (absent key preserves existing children)
+        if data.keys.contains("ingredients") {
+            self.ingredients.removeAll()
+            if let ingredients = data["ingredients"] as? [[String: Any]] {
+                for ingredientData in ingredients {
+                    if let ingredient = Ingredient.fromDTO(ingredientData, recipe: self) {
+                        self.ingredients.append(ingredient)
+                    }
                 }
             }
         }
 
-        // Process steps from data
-        self.steps.removeAll()
-        if let steps = data["steps"] as? [[String: Any]] {
-            for stepData in steps {
-                if let step = RecipeStep.fromDTO(stepData, recipe: self) {
-                    self.steps.append(step)
+        // Process steps from data (absent key preserves existing children)
+        if data.keys.contains("steps") {
+            self.steps.removeAll()
+            if let steps = data["steps"] as? [[String: Any]] {
+                for stepData in steps {
+                    if let step = RecipeStep.fromDTO(stepData, recipe: self) {
+                        self.steps.append(step)
+                    }
                 }
             }
         }

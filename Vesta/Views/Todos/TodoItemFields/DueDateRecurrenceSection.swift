@@ -122,7 +122,7 @@ struct DueDateRecurrenceSection: View {
                                 updateRecurrenceSettings()
                             }
                             .onChange(of: localInterval) { _, newValue in
-                                updateRecurrenceSettings()
+                                clampInterval(newValue)
                             }
 
                             Spacer()
@@ -166,7 +166,7 @@ struct DueDateRecurrenceSection: View {
                                     updateRecurrenceSettings()
                                 }
                                 .onChange(of: localInterval) { _, newValue in
-                                    updateRecurrenceSettings()
+                                    clampInterval(newValue)
                                 }
 
                                 Spacer()
@@ -236,7 +236,7 @@ struct DueDateRecurrenceSection: View {
                     scheduleOption = .interval
                 }
             }
-            localInterval = recurrenceInterval ?? 1
+            localInterval = max(1, recurrenceInterval ?? 1)
             localFrequency = recurrenceFrequency ?? .daily
         } else {
             repeatOption = .never
@@ -284,6 +284,14 @@ struct DueDateRecurrenceSection: View {
             recurrenceFrequency = localFrequency
             recurrenceInterval = localInterval
         }
+    }
+
+    /// The interval must always be a positive number; clamp invalid input to 1.
+    private func clampInterval(_ newValue: Int) {
+        if newValue < 1 {
+            localInterval = 1
+        }
+        updateRecurrenceSettings()
     }
 
     private func resetRecurrenceSettings() {

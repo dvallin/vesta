@@ -1,6 +1,20 @@
 import Foundation
 import SwiftData
 
+/// Sync conventions for DTO round-trips:
+///
+/// - `toDTO()` serializes the full document, including relationship-ID
+///   projections (e.g. `mealIds`, `friendIds`, `categoryName`).
+/// - `update(from:)` applies only scalar fields and embedded children.
+///   Optional fields follow **absent key → preserve local value, explicit
+///   null → clear** (`data.keys.contains` + `as?`), which keeps `merge: true`
+///   pushes and legacy documents from clobbering local state.
+/// - Relationship IDs are NOT read by `update(from:)` — entities cannot
+///   resolve cross-entity references without services. The EntityProcessors
+///   reconcile them (add/remove) after applying `update(from:)`.
+/// - User documents are pushed with `friendIds`/invite arrays stripped; those
+///   are mutated exclusively via the invite handshake (arrayUnion/arrayRemove)
+///   to avoid clobbering concurrent remote writes.
 protocol SyncableEntity: AnyObject {
     var uid: String { get set }
     var owner: User? { get set }

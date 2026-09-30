@@ -36,10 +36,10 @@ extension FirebaseAPIClient: UserSearchAPIClient {
             // Synchronization queue for thread safety when merging results
             let resultsQueue = DispatchQueue(label: "com.app.Vesta.userSearchResults")
 
-            // Search by exact email
+            // Search by exact email (against the public directory, lowercase-normalized)
             dispatchGroup.enter()
-            self.db.collection("users")
-                .whereField("email", isEqualTo: normalizedQuery)
+            self.db.collection("userDirectory")
+                .whereField("emailLowercase", isEqualTo: normalizedQuery)
                 .limit(to: limit)
                 .getDocuments { (snapshot, error) in
                     defer { dispatchGroup.leave() }
@@ -70,9 +70,10 @@ extension FirebaseAPIClient: UserSearchAPIClient {
             // If the query appears to be a partial email (contains @), search by email prefix
             if normalizedQuery.contains("@") {
                 dispatchGroup.enter()
-                self.db.collection("users")
-                    .whereField("email", isGreaterThanOrEqualTo: normalizedQuery)
-                    .whereField("email", isLessThanOrEqualTo: normalizedQuery + "\u{f8ff}")
+                self.db.collection("userDirectory")
+                    .whereField("emailLowercase", isGreaterThanOrEqualTo: normalizedQuery)
+                    .whereField(
+                        "emailLowercase", isLessThanOrEqualTo: normalizedQuery + "\u{f8ff}")
                     .limit(to: limit)
                     .getDocuments { (snapshot, error) in
                         defer { dispatchGroup.leave() }
@@ -102,9 +103,12 @@ extension FirebaseAPIClient: UserSearchAPIClient {
             } else {
                 // Search by display name prefix
                 dispatchGroup.enter()
-                self.db.collection("users")
-                    .whereField("displayName", isGreaterThanOrEqualTo: normalizedQuery)
-                    .whereField("displayName", isLessThanOrEqualTo: normalizedQuery + "\u{f8ff}")
+                self.db.collection("userDirectory")
+                    .whereField(
+                        "displayNameLowercase", isGreaterThanOrEqualTo: normalizedQuery)
+                    .whereField(
+                        "displayNameLowercase",
+                        isLessThanOrEqualTo: normalizedQuery + "\u{f8ff}")
                     .limit(to: limit)
                     .getDocuments { (snapshot, error) in
                         defer { dispatchGroup.leave() }

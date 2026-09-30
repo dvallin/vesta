@@ -518,6 +518,20 @@ extension FirebaseAPIClient: SyncAPIClient {
 
                 // Remove entityType field for User documents to keep them clean
                 sanitizedDTO.removeValue(forKey: "entityType")
+
+                // friendIds and the invite arrays are mutated exclusively by the
+                // invite operations (arrayUnion/arrayRemove). Never overwrite them
+                // in a wholesale sync push — that would clobber concurrent remote
+                // changes (e.g. an invite arriving between pull and push).
+                sanitizedDTO.removeValue(forKey: "friendIds")
+                sanitizedDTO.removeValue(forKey: "sentInvites")
+                sanitizedDTO.removeValue(forKey: "receivedInvites")
+
+                // Publish the public directory entry used for user search.
+                // Full overwrite (no merge) so removed profile fields disappear.
+                let directoryRef = db.collection("userDirectory").document(uid)
+                currentBatch.setData(
+                    directoryDTO(from: sanitizedDTO, uid: uid), forDocument: directoryRef)
             } else {
                 // All other entities go in the entities subcollection
                 docRef = db.collection("users").document(ownerId).collection("entities").document(
@@ -528,7 +542,8 @@ extension FirebaseAPIClient: SyncAPIClient {
             currentBatch.setData(sanitizedDTO, forDocument: docRef, merge: true)
 
             validOperations += 1
-            operationCount += 1
+            // User pushes write an extra document (the public directory entry)
+            operationCount += (entityType == "User" ? 2 : 1)
 
             logger.debug(
                 "Added entity to batch: type=\(entityType), uid=\(uid), ownerId=\(ownerId), batchCount=\(operationCount)"
@@ -554,6 +569,24 @@ extension FirebaseAPIClient: SyncAPIClient {
             validCount: validOperations,
             skippedCount: skippedOperations
         )
+    }
+
+    /// Builds the public directory DTO from a sanitized User DTO.
+    /// Only non-sensitive, searchable fields; nil/NSNull values are omitted.
+    private func directoryDTO(from userDTO: [String: Any], uid: String) -> [String: Any] {
+        var dto: [String: Any] = ["uid": uid]
+        if let email = userDTO["email"] as? String {
+            dto["email"] = email
+            dto["emailLowercase"] = email.lowercased()
+        }
+        if let displayName = userDTO["displayName"] as? String {
+            dto["displayName"] = displayName
+            dto["displayNameLowercase"] = displayName.lowercased()
+        }
+        if let photoURL = userDTO["photoURL"] as? String {
+            dto["photoURL"] = photoURL
+        }
+        return dto
     }
 
     private func executeBatches(

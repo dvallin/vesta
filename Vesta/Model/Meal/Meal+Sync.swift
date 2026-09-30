@@ -35,7 +35,9 @@ extension Meal {
         if dto.keys.contains("expireAt") {
             self.expireAt = dto["expireAt"] as? Date
         }
-        self.isShared = dto["isShared"] as? Bool ?? false
+        if let isShared = dto["isShared"] as? Bool {
+            self.isShared = isShared
+        }
 
         if let scalingFactor = dto["scalingFactor"] as? Double {
             self.scalingFactor = scalingFactor

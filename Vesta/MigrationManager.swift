@@ -19,7 +19,8 @@ struct MigrationManager {
         do {
             let todoItems = try context.fetch(descriptor)
             for item in todoItems {
-                NotificationManager.shared.scheduleNotification(for: item)
+                // Maintenance path: never trigger the permission prompt here.
+                NotificationManager.shared.scheduleNotification(for: item, promptIfNeeded: false)
             }
             print("🔔 Refreshed notifications for \(todoItems.count) active todo items")
         } catch {

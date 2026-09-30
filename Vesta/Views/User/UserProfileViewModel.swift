@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftData
 import os
@@ -12,9 +13,17 @@ import os
     var isOnHoliday: Bool = false
     var holidayStartDate: Date? = nil
 
+    // Account deletion flow state
+    var isPresentingDeleteAccountConfirmation = false
+    var isPresentingDeleteAccountSheet = false
+    var deleteAccountPassword: String = ""
+    var deleteAccountError: String?
+    var isDeletingAccount: Bool = false
+
     private var modelContext: ModelContext?
     private var auth: UserAuthService?
     private var sharingService: EntitySharingService?
+    private var cancellables = Set<AnyCancellable>()
     private let logger = Logger(subsystem: "com.app.Vesta", category: "UserProfile")
 
     func configureContext(_ context: ModelContext, _ authService: UserAuthService) {
@@ -112,6 +121,55 @@ import os
         } else if !isOnHoliday {
             holidayStartDate = nil
         }
+    }
+
+    // MARK: - Sign Out & Account Deletion
+
+    func signOut() {
+        auth?.signOut()
+            .sink(
+                receiveCompletion: { [weak self] completion in
+                    if case .failure(let error) = completion {
+                        self?.logger.error("Sign out failed: \(error.localizedDescription)")
+                        self?.showToast(
+                            message: NSLocalizedString(
+                                "Sign out failed", comment: "Sign out error toast"))
+                    }
+                },
+                receiveValue: {}
+            )
+            .store(in: &cancellables)
+    }
+
+    /// Permanently deletes the account after password reauthentication.
+    /// On success the auth-state listener flips the app to the login screen —
+    /// nothing left to do here. On failure the sheet stays open and shows the error.
+    func deleteAccount() {
+        guard let context = modelContext else { return }
+        guard !isDeletingAccount else { return }
+
+        isDeletingAccount = true
+        deleteAccountError = nil
+        let password = deleteAccountPassword
+
+        Task { @MainActor in
+            let service = AccountDeletionService(modelContext: context)
+            do {
+                try await service.deleteAccount(password: password)
+                // Success: signed out and back at the login screen.
+            } catch {
+                logger.error("Account deletion failed: \(error.localizedDescription)")
+                deleteAccountError = error.localizedDescription
+                isDeletingAccount = false
+            }
+        }
+    }
+
+    /// Resets the deletion sheet state (called when the sheet is dismissed).
+    func resetDeleteAccountFlow() {
+        deleteAccountPassword = ""
+        deleteAccountError = nil
+        isDeletingAccount = false
     }
 
     private func showToast(message: String) {
