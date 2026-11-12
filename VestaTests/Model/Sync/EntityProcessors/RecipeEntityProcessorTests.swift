@@ -417,12 +417,13 @@ class RecipeEntityProcessorTests: XCTestCase {
         context.insert(recipe)
         try context.save()
 
-        // Prepare update data without meals
+        // Prepare update data with an explicit empty meal list (an absent key would
+        // PRESERVE local meals — see SyncableEntity conventions)
         let recipeData: [String: Any] = [
             "uid": "existing-recipe",
             "title": "Curry",
             "details": "Spicy Indian curry",
-                // No mealIds means remove all meals
+            "mealIds": [],
         ]
 
         // Process the entity
@@ -432,6 +433,62 @@ class RecipeEntityProcessorTests: XCTestCase {
         let updatedRecipe = try recipeService.fetchUnique(withUID: "existing-recipe")
         XCTAssertNotNil(updatedRecipe)
         XCTAssertTrue(updatedRecipe?.meals.isEmpty ?? false)
+    }
+
+    func testAbsentMealIdsPreservesMeals() async throws {
+        // Create meals
+        let meal1 = Fixtures.breakfast(owner: currentUser)
+        meal1.uid = "meal-preserve-1"
+        let meal2 = Fixtures.lunch(owner: currentUser)
+        meal2.uid = "meal-preserve-2"
+
+        // Insert an existing recipe with meals
+        let recipe = Fixtures.curry(owner: currentUser)
+        recipe.uid = "preserve-recipe"
+        recipe.meals = [meal1, meal2]
+
+        context.insert(meal1)
+        context.insert(meal2)
+        context.insert(recipe)
+        try context.save()
+
+        // Prepare update data WITHOUT the mealIds key (legacy/partial doc)
+        let recipeData: [String: Any] = [
+            "uid": "preserve-recipe",
+            "title": "Curry",
+            "details": "Spicier than before",
+        ]
+
+        // Process the entity
+        try await processor.process(entities: [recipeData])
+
+        // Verify the meals are preserved
+        let updatedRecipe = try recipeService.fetchUnique(withUID: "preserve-recipe")
+        XCTAssertNotNil(updatedRecipe)
+        XCTAssertEqual(updatedRecipe?.details, "Spicier than before")
+        XCTAssertEqual(updatedRecipe?.meals.count, 2)
+        XCTAssertEqual(updatedRecipe?.owner?.uid, currentUser.uid)
+    }
+
+    func testEmptyOwnerIdClearsRecipeOwner() async throws {
+        let recipe = Fixtures.curry(owner: currentUser)
+        recipe.uid = "empty-owner-recipe"
+
+        context.insert(recipe)
+        try context.save()
+
+        let recipeData: [String: Any] = [
+            "uid": "empty-owner-recipe",
+            "title": "Curry",
+            "details": "Spicy Indian curry",
+            "ownerId": "",
+        ]
+
+        try await processor.process(entities: [recipeData])
+
+        let updatedRecipe = try recipeService.fetchUnique(withUID: "empty-owner-recipe")
+        XCTAssertNotNil(updatedRecipe)
+        XCTAssertNil(updatedRecipe?.owner)
     }
 
     func testProcessRecipeWithoutUID() async throws {

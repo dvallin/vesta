@@ -4,7 +4,7 @@ import os
 
 /// Represents a soft-deleted item in the trash bin
 struct SoftDeletedItem: Identifiable {
-    let id = UUID()
+    var id: String { uid }
     let uid: String
     let entityType: String
     let displayName: String
@@ -111,154 +111,186 @@ class CleanupService: ObservableObject {
 
         logger.info("Starting cleanup of entities deleted before \(cutoffDate)")
 
+        // Hard-delete entities soft-deleted longer than the threshold.
+        // Firestore copies are removed automatically via TTL on expireAt.
         var totalDeleted = 0
-        var totalSoftDeleted = 0
+        totalDeleted += cleanupEntities(of: Meal.self, deletedBefore: cutoffDate)
+        totalDeleted += cleanupEntities(of: Recipe.self, deletedBefore: cutoffDate)
+        totalDeleted += cleanupEntities(of: ShoppingListItem.self, deletedBefore: cutoffDate)
+        totalDeleted += cleanupEntities(of: TodoItem.self, deletedBefore: cutoffDate)
+        totalDeleted += cleanupEntities(of: User.self, deletedBefore: cutoffDate)
 
-        // Then clean up each type of syncable entity (hard delete after 30 days)
-        // Note: Firestore cleanup will happen automatically via TTL on expireAt field
-        totalDeleted += await cleanupEntities(of: Meal.self, deletedBefore: cutoffDate)
-        totalDeleted += await cleanupEntities(of: Recipe.self, deletedBefore: cutoffDate)
-        totalDeleted += await cleanupEntities(of: ShoppingListItem.self, deletedBefore: cutoffDate)
-        totalDeleted += await cleanupEntities(of: TodoItem.self, deletedBefore: cutoffDate)
-        totalDeleted += await cleanupEntities(of: User.self, deletedBefore: cutoffDate)
+        // Auto-soft-delete completed todo items after 90 days
+        let totalSoftDeleted = autoSoftDeleteCompletedTodos()
 
-        // Save changes if any deletions occurred
-        if totalDeleted > 0 {
+        if totalDeleted + totalSoftDeleted > 0 {
             do {
                 try modelContext.save()
                 logger.info(
-                    "Successfully completed local cleanup. Hard deleted \(totalDeleted) entities."
+                    "Cleanup completed. Hard deleted \(totalDeleted), soft deleted \(totalSoftDeleted) entities."
                 )
             } catch {
                 logger.error("Failed to save cleanup changes: \(error.localizedDescription)")
             }
         }
 
-        // auto-soft-delete completed todo items after 90 days
-        totalSoftDeleted += await autoSoftDeleteCompletedTodos()
-
-        // Save changes if any deletions occurred
+        // Only the soft-deleted entities need pushing; hard-deleted entities are
+        // gone locally and expire remotely via Firestore TTL.
         if totalSoftDeleted > 0 {
-            do {
-                try modelContext.save()
-                logger.info(
-                    "Successfully completed local cleanup. Soft deleted \(totalSoftDeleted) completed todos."
-                )
-            } catch {
-                logger.error("Failed to save cleanup changes: \(error.localizedDescription)")
-            }
+            await syncService.pushLocalChanges()
         }
 
         return totalDeleted + totalSoftDeleted
     }
 
-    /// Get count of entities that would be cleaned up without actually deleting them
-    /// - Parameter customThreshold: Optional custom threshold for deletion. If nil, uses default threshold
-    /// - Returns: Dictionary with entity type names as keys and counts as values
-    @MainActor
-    func getCleanupCandidateCount(customThreshold: TimeInterval? = nil) async -> [String: Int] {
-        let threshold = customThreshold ?? defaultCleanupThreshold
-        let cutoffDate = Date().addingTimeInterval(-threshold)
-
-        var counts: [String: Int] = [:]
-
-        counts["Meal"] = await getEntityCount(of: Meal.self, deletedBefore: cutoffDate)
-        counts["Recipe"] = await getEntityCount(of: Recipe.self, deletedBefore: cutoffDate)
-        counts["TodoItem"] = await getEntityCount(of: TodoItem.self, deletedBefore: cutoffDate)
-        counts["ShoppingListItem"] = await getEntityCount(
-            of: ShoppingListItem.self, deletedBefore: cutoffDate)
-        counts["User"] = await getEntityCount(of: User.self, deletedBefore: cutoffDate)
-
-        return counts
-    }
-
-    /// Get count of recently soft-deleted entities that are not yet eligible for cleanup
-    /// - Parameter customThreshold: Optional custom threshold for deletion. If nil, uses default threshold
-    /// - Returns: Dictionary with entity type names as keys and counts as values
-    @MainActor
-    func getRecentlySoftDeletedCount(customThreshold: TimeInterval? = nil) async -> [String: Int] {
-        let threshold = customThreshold ?? defaultCleanupThreshold
-        let cutoffDate = Date().addingTimeInterval(-threshold)
-
-        var counts: [String: Int] = [:]
-
-        counts["Meal"] = await getEntityCount(of: Meal.self, deletedAfter: cutoffDate)
-        counts["Recipe"] = await getEntityCount(of: Recipe.self, deletedAfter: cutoffDate)
-        counts["TodoItem"] = await getEntityCount(of: TodoItem.self, deletedAfter: cutoffDate)
-        counts["ShoppingListItem"] = await getEntityCount(
-            of: ShoppingListItem.self, deletedAfter: cutoffDate)
-        counts["User"] = await getEntityCount(of: User.self, deletedAfter: cutoffDate)
-
-        return counts
-    }
-
     /// Get all soft-deleted items (both eligible for cleanup and recently deleted)
     /// - Parameter customThreshold: Optional custom threshold for deletion. If nil, uses default threshold
     /// - Returns: Array of SoftDeletedItem objects
-    @MainActor
     func getAllSoftDeletedItems(customThreshold: TimeInterval? = nil) async -> [SoftDeletedItem] {
         let threshold = customThreshold ?? defaultCleanupThreshold
         var items: [SoftDeletedItem] = []
 
-        items += await getSoftDeletedItems(of: Meal.self, cleanupThreshold: threshold)
-        items += await getSoftDeletedItems(of: Recipe.self, cleanupThreshold: threshold)
-        items += await getSoftDeletedItems(of: TodoItem.self, cleanupThreshold: threshold)
-        items += await getSoftDeletedItems(of: ShoppingListItem.self, cleanupThreshold: threshold)
-        items += await getSoftDeletedItems(of: User.self, cleanupThreshold: threshold)
+        items += getSoftDeletedItems(of: Meal.self, cleanupThreshold: threshold)
+        items += getSoftDeletedItems(of: Recipe.self, cleanupThreshold: threshold)
+        items += getSoftDeletedItems(of: TodoItem.self, cleanupThreshold: threshold)
+        items += getSoftDeletedItems(of: ShoppingListItem.self, cleanupThreshold: threshold)
+        items += getSoftDeletedItems(of: User.self, cleanupThreshold: threshold)
 
         // Sort by deletion date (newest first)
         return items.sorted { $0.deletedAt > $1.deletedAt }
     }
 
+    /// Convenience method to perform cleanup with a custom threshold in days
+    /// - Parameter daysThreshold: Number of days after which deleted entities should be hard deleted
+    /// - Returns: The total number of entities that were hard deleted
+    func performCleanup(afterDays daysThreshold: Int) async -> Int {
+        let threshold = TimeInterval(daysThreshold * 24 * 60 * 60)
+        return await performCleanup(customThreshold: threshold)
+    }
+
+    /// Convenience method to get all soft-deleted items with a custom threshold in days
+    /// - Parameter daysThreshold: Number of days after which deleted entities should be hard deleted
+    /// - Returns: Array of SoftDeletedItem objects
+    func getAllSoftDeletedItems(afterDays daysThreshold: Int) async -> [SoftDeletedItem] {
+        let threshold = TimeInterval(daysThreshold * 24 * 60 * 60)
+        return await getAllSoftDeletedItems(customThreshold: threshold)
+    }
+
+    /// Restore multiple items by their UIDs
+    /// - Parameters:
+    ///   - itemUIDs: Array of UIDs to restore
+    ///   - currentUser: The user performing the restore operation
+    /// - Returns: The number of items successfully restored
+    func bulkRestore(itemUIDs: [String], currentUser: User) async -> Int {
+        var restoredCount = 0
+
+        for uid in itemUIDs {
+            if restoreEntity(uid: uid, currentUser: currentUser) {
+                restoredCount += 1
+            }
+        }
+
+        if restoredCount > 0 {
+            do {
+                try modelContext.save()
+                await syncService.pushLocalChanges()
+                logger.info("Successfully restored \(restoredCount) items")
+            } catch {
+                logger.error("Failed to save restore changes: \(error.localizedDescription)")
+            }
+        }
+
+        return restoredCount
+    }
+
+    /// Hard delete multiple items by their UIDs
+    /// - Parameter itemUIDs: Array of UIDs to permanently delete
+    /// - Returns: The number of items successfully deleted
+    func bulkDelete(itemUIDs: [String]) async -> Int {
+        var deletedCount = 0
+
+        for uid in itemUIDs {
+            if hardDeleteEntity(uid: uid) {
+                deletedCount += 1
+            }
+        }
+
+        if deletedCount > 0 {
+            do {
+                try modelContext.save()
+                logger.info("Successfully hard deleted \(deletedCount) items")
+            } catch {
+                logger.error("Failed to save hard delete changes: \(error.localizedDescription)")
+            }
+        }
+
+        return deletedCount
+    }
+
+    /// Restore a single item by its UID
+    /// - Parameters:
+    ///   - uid: The UID of the item to restore
+    ///   - currentUser: The user performing the restore operation
+    /// - Returns: True if the item was found and restored, false otherwise
+    func restoreItem(uid: String, currentUser: User) async -> Bool {
+        let result = restoreEntity(uid: uid, currentUser: currentUser)
+        if result {
+            do {
+                try modelContext.save()
+                await syncService.pushLocalChanges()
+            } catch {
+                logger.error("Failed to save restore changes: \(error.localizedDescription)")
+                return false
+            }
+        }
+        return result
+    }
+
+    /// Hard delete a single item by its UID
+    /// - Parameter uid: The UID of the item to permanently delete
+    /// - Returns: True if the item was found and deleted, false otherwise
+    func hardDeleteItem(uid: String) async -> Bool {
+        let result = hardDeleteEntity(uid: uid)
+        if result {
+            do {
+                try modelContext.save()
+            } catch {
+                logger.error("Failed to save hard delete changes: \(error.localizedDescription)")
+                return false
+            }
+        }
+        return result
+    }
+
     // MARK: - Private Methods
 
-    /// Clean up entities of a specific type that were deleted before the cutoff date
-    /// Cleanup entities of a specific type that have been soft-deleted for longer than the threshold
-    /// This only handles local SwiftData cleanup - Firestore cleanup is automatic via TTL
-    /// - Parameters:
-    ///   - type: The entity type to clean up
-    ///   - cutoffDate: The cutoff date for deletion
-    /// - Returns: The number of entities that were deleted
+    /// Hard-delete entities of a specific type that were soft-deleted before the cutoff date.
+    /// This only handles local SwiftData cleanup - Firestore cleanup is automatic via TTL.
     private func cleanupEntities<T: PersistentModel & SyncableEntity>(
         of type: T.Type,
         deletedBefore cutoffDate: Date
-    ) async -> Int {
+    ) -> Int {
         do {
-            // Fetch entities that have been soft-deleted and have expired
             let descriptor = FetchDescriptor<T>(
                 predicate: #Predicate<T> { entity in
-                    entity.deletedAt != nil && entity.expireAt != nil
+                    entity.deletedAt != nil
                 }
             )
 
-            let deletedEntities = try modelContext.fetch(descriptor)
-
-            // Filter entities that have expired (expireAt is in the past)
-            let now = Date()
-            let entitiesToDelete = deletedEntities.filter { entity in
-                guard let expireAt = entity.expireAt else { return false }
-                return expireAt < now
+            let expired = try modelContext.fetch(descriptor).filter { entity in
+                guard let deletedAt = entity.deletedAt else { return false }
+                return deletedAt < cutoffDate
             }
 
-            let count = entitiesToDelete.count
+            guard !expired.isEmpty else { return 0 }
 
-            if count > 0 {
-                logger.debug(
-                    "Found \(count) expired \(String(describing: type)) entities to hard delete locally"
-                )
-
-                for entity in entitiesToDelete {
-                    modelContext.delete(entity)
-                }
-
-                try modelContext.save()
-                _ = syncService.pushLocalChanges()
-
-                logger.debug(
-                    "Hard deleted \(count) \(String(describing: type)) entities from local storage")
+            logger.debug(
+                "Hard deleting \(expired.count) \(String(describing: type)) entities soft-deleted before \(cutoffDate)"
+            )
+            for entity in expired {
+                modelContext.delete(entity)
             }
-
-            return count
+            return expired.count
         } catch {
             logger.error(
                 "Error cleaning up \(String(describing: type)) entities: \(error.localizedDescription)"
@@ -269,7 +301,7 @@ class CleanupService: ObservableObject {
 
     /// Auto-soft-delete completed todo items that have been completed for more than 90 days
     /// - Returns: The number of todo items that were soft deleted
-    private func autoSoftDeleteCompletedTodos() async -> Int {
+    private func autoSoftDeleteCompletedTodos() -> Int {
         do {
             let cutoffDate = Date().addingTimeInterval(-completedTodoThreshold)
 
@@ -289,33 +321,20 @@ class CleanupService: ObservableObject {
             let completedTodos = try modelContext.fetch(descriptor)
 
             // Filter todos that have been completed for more than 90 days
-            var todosToSoftDelete: [TodoItem] = []
-
-            for todo in completedTodos {
+            let todosToSoftDelete = completedTodos.filter { todo in
                 let recentCompletionEvents = todo.events.filter { event in
                     event.eventType == .completed && event.completedAt >= cutoffDate
                 }
-                if recentCompletionEvents.isEmpty {
-                    todosToSoftDelete.append(todo)
-                }
+                return recentCompletionEvents.isEmpty
             }
 
-            let count = todosToSoftDelete.count
+            guard !todosToSoftDelete.isEmpty else { return 0 }
 
-            if count > 0 {
-                logger.debug("Found \(count) completed TodoItems to auto-soft-delete")
-
-                for todo in todosToSoftDelete {
-                    todo.softDelete(currentUser: currentUser)
-                }
-
-                try modelContext.save()
-                _ = syncService.pushLocalChanges()
-
-                logger.debug("Auto-soft-deleted \(count) completed TodoItems")
+            logger.debug("Found \(todosToSoftDelete.count) completed TodoItems to auto-soft-delete")
+            for todo in todosToSoftDelete {
+                todo.softDelete(currentUser: currentUser)
             }
-
-            return count
+            return todosToSoftDelete.count
         } catch {
             logger.error("Error auto-soft-deleting completed todos: \(error.localizedDescription)")
             return 0
@@ -323,14 +342,10 @@ class CleanupService: ObservableObject {
     }
 
     /// Get soft-deleted items of a specific type
-    /// - Parameters:
-    ///   - type: The entity type to fetch
-    ///   - cleanupThreshold: The cleanup threshold in seconds
-    /// - Returns: Array of SoftDeletedItem objects for the specified type
     private func getSoftDeletedItems<T: PersistentModel & SyncableEntity>(
         of type: T.Type,
         cleanupThreshold: TimeInterval
-    ) async -> [SoftDeletedItem] {
+    ) -> [SoftDeletedItem] {
         do {
             let descriptor = FetchDescriptor<T>(
                 predicate: #Predicate<T> { entity in
@@ -338,9 +353,7 @@ class CleanupService: ObservableObject {
                 }
             )
 
-            let deletedEntities = try modelContext.fetch(descriptor)
-
-            return deletedEntities.map { entity in
+            return try modelContext.fetch(descriptor).map { entity in
                 SoftDeletedItem(entity: entity, cleanupThreshold: cleanupThreshold)
             }
         } catch {
@@ -351,277 +364,23 @@ class CleanupService: ObservableObject {
         }
     }
 
-    /// Get count of entities of a specific type that would be cleaned up (deleted before cutoff)
-    /// - Parameters:
-    ///   - type: The entity type to count
-    ///   - cutoffDate: The cutoff date for deletion
-    /// - Returns: The number of entities that would be deleted
-    private func getEntityCount<T: PersistentModel & SyncableEntity>(
-        of type: T.Type,
-        deletedBefore cutoffDate: Date
-    ) async -> Int {
-        do {
-            // First, fetch all entities that have deletedAt set (not nil)
-            let descriptor = FetchDescriptor<T>(
-                predicate: #Predicate<T> { entity in
-                    entity.deletedAt != nil
-                }
-            )
-
-            let deletedEntities = try modelContext.fetch(descriptor)
-
-            // Filter in Swift to find entities deleted before the cutoff date
-            let entitiesForCleanup = deletedEntities.filter { entity in
-                guard let deletedAt = entity.deletedAt else { return false }
-                return deletedAt < cutoffDate
-            }
-
-            return entitiesForCleanup.count
-        } catch {
-            logger.error(
-                "Error counting \(String(describing: type)) entities for cleanup: \(error.localizedDescription)"
-            )
-            return 0
-        }
-    }
-
-    /// Get count of entities of a specific type that were deleted after a cutoff date (recently deleted)
-    /// - Parameters:
-    ///   - type: The entity type to count
-    ///   - cutoffDate: The cutoff date for deletion
-    /// - Returns: The number of recently deleted entities
-    private func getEntityCount<T: PersistentModel & SyncableEntity>(
-        of type: T.Type,
-        deletedAfter cutoffDate: Date
-    ) async -> Int {
-        do {
-            // First, fetch all entities that have deletedAt set (not nil)
-            let descriptor = FetchDescriptor<T>(
-                predicate: #Predicate<T> { entity in
-                    entity.deletedAt != nil
-                }
-            )
-
-            let deletedEntities = try modelContext.fetch(descriptor)
-
-            // Filter in Swift to find entities deleted after the cutoff date
-            let recentlyDeletedEntities = deletedEntities.filter { entity in
-                guard let deletedAt = entity.deletedAt else { return false }
-                return deletedAt >= cutoffDate
-            }
-
-            return recentlyDeletedEntities.count
-        } catch {
-            logger.error(
-                "Error counting recently deleted \(String(describing: type)) entities: \(error.localizedDescription)"
-            )
-            return 0
-        }
-    }
-}
-
-// MARK: - Convenience Extensions
-
-extension CleanupService {
-    /// Convenience method to perform cleanup with a custom threshold in days
-    /// - Parameter daysThreshold: Number of days after which deleted entities should be hard deleted
-    /// - Returns: The total number of entities that were hard deleted
-    @MainActor
-    func performCleanup(afterDays daysThreshold: Int) async -> Int {
-        let threshold = TimeInterval(daysThreshold * 24 * 60 * 60)
-        return await performCleanup(customThreshold: threshold)
-    }
-
-    /// Convenience method to get cleanup candidate count with a custom threshold in days
-    /// - Parameter daysThreshold: Number of days after which deleted entities should be hard deleted
-    /// - Returns: Dictionary with entity type names as keys and counts as values
-    @MainActor
-    func getCleanupCandidateCount(afterDays daysThreshold: Int) async -> [String: Int] {
-        let threshold = TimeInterval(daysThreshold * 24 * 60 * 60)
-        return await getCleanupCandidateCount(customThreshold: threshold)
-    }
-
-    /// Convenience method to get recently soft-deleted entity count with a custom threshold in days
-    /// - Parameter daysThreshold: Number of days after which deleted entities should be hard deleted
-    /// - Returns: Dictionary with entity type names as keys and counts as values
-    @MainActor
-    func getRecentlySoftDeletedCount(afterDays daysThreshold: Int) async -> [String: Int] {
-        let threshold = TimeInterval(daysThreshold * 24 * 60 * 60)
-        return await getRecentlySoftDeletedCount(customThreshold: threshold)
-    }
-
-    /// Convenience method to get all soft-deleted items with a custom threshold in days
-    /// - Parameter daysThreshold: Number of days after which deleted entities should be hard deleted
-    /// - Returns: Array of SoftDeletedItem objects
-    @MainActor
-    func getAllSoftDeletedItems(afterDays daysThreshold: Int) async -> [SoftDeletedItem] {
-        let threshold = TimeInterval(daysThreshold * 24 * 60 * 60)
-        return await getAllSoftDeletedItems(customThreshold: threshold)
-    }
-
-    /// Restore multiple items by their UIDs
-    /// - Parameters:
-    ///   - itemUIDs: Array of UIDs to restore
-    ///   - currentUser: The user performing the restore operation
-    /// - Returns: The number of items successfully restored
-    @MainActor
-    func bulkRestore(itemUIDs: [String], currentUser: User) async -> Int {
-        var restoredCount = 0
-
-        for uid in itemUIDs {
-            if await restoreItemInternal(uid: uid, currentUser: currentUser) {
-                restoredCount += 1
-            }
-        }
-
-        if restoredCount > 0 {
-            do {
-                try modelContext.save()
-                _ = syncService.pushLocalChanges()
-                logger.info("Successfully restored \(restoredCount) items")
-            } catch {
-                logger.error("Failed to save restore changes: \(error.localizedDescription)")
-            }
-        }
-
-        return restoredCount
-    }
-
-    /// Hard delete multiple items by their UIDs
-    /// - Parameter itemUIDs: Array of UIDs to permanently delete
-    /// - Returns: The number of items successfully deleted
-    @MainActor
-    func bulkDelete(itemUIDs: [String]) async -> Int {
-        var deletedCount = 0
-
-        for uid in itemUIDs {
-            if await hardDeleteItemInternal(uid: uid) {
-                deletedCount += 1
-            }
-        }
-
-        if deletedCount > 0 {
-            do {
-                try modelContext.save()
-                _ = syncService.pushLocalChanges()
-                logger.info("Successfully hard deleted \(deletedCount) items")
-            } catch {
-                logger.error("Failed to save hard delete changes: \(error.localizedDescription)")
-            }
-        }
-
-        return deletedCount
-    }
-
-    /// Restore a single item by its UID
-    /// - Parameters:
-    ///   - uid: The UID of the item to restore
-    ///   - currentUser: The user performing the restore operation
-    /// - Returns: True if the item was found and restored, false otherwise
-    @MainActor
-    func restoreItem(uid: String, currentUser: User) async -> Bool {
-        let result = await restoreItemInternal(uid: uid, currentUser: currentUser)
-        if result {
-            do {
-                try modelContext.save()
-                _ = syncService.pushLocalChanges()
-            } catch {
-                logger.error("Failed to save restore changes: \(error.localizedDescription)")
-                return false
-            }
-        }
-        return result
-    }
-
-    /// Internal restore method that doesn't save/sync - used by bulk operations
-    /// - Parameters:
-    ///   - uid: The UID of the item to restore
-    ///   - currentUser: The user performing the restore operation
-    /// - Returns: True if the item was found and restored, false otherwise
-    @MainActor
-    private func restoreItemInternal(uid: String, currentUser: User) async -> Bool {
-        // Try to find and restore the item in each entity type
-        if await restoreEntityInternal(of: Meal.self, uid: uid, currentUser: currentUser) {
+    /// Restore a soft-deleted entity of any type by its UID. Does not save or sync.
+    private func restoreEntity(uid: String, currentUser: User) -> Bool {
+        if restoreEntity(of: Meal.self, uid: uid, currentUser: currentUser) { return true }
+        if restoreEntity(of: Recipe.self, uid: uid, currentUser: currentUser) { return true }
+        if restoreEntity(of: TodoItem.self, uid: uid, currentUser: currentUser) { return true }
+        if restoreEntity(of: ShoppingListItem.self, uid: uid, currentUser: currentUser) {
             return true
         }
-        if await restoreEntityInternal(of: Recipe.self, uid: uid, currentUser: currentUser) {
-            return true
-        }
-        if await restoreEntityInternal(of: TodoItem.self, uid: uid, currentUser: currentUser) {
-            return true
-        }
-        if await restoreEntityInternal(
-            of: ShoppingListItem.self, uid: uid, currentUser: currentUser)
-        {
-            return true
-        }
-        if await restoreEntityInternal(of: User.self, uid: uid, currentUser: currentUser) {
-            return true
-        }
+        if restoreEntity(of: User.self, uid: uid, currentUser: currentUser) { return true }
 
         logger.warning("Item with UID \(uid) not found for restore")
         return false
     }
 
-    /// Hard delete a single item by its UID
-    /// - Parameter uid: The UID of the item to permanently delete
-    /// - Returns: True if the item was found and deleted, false otherwise
-    @MainActor
-    func hardDeleteItem(uid: String) async -> Bool {
-        let result = await hardDeleteItemInternal(uid: uid)
-        if result {
-            do {
-                try modelContext.save()
-                _ = syncService.pushLocalChanges()
-            } catch {
-                logger.error("Failed to save hard delete changes: \(error.localizedDescription)")
-                return false
-            }
-        }
-        return result
-    }
-
-    /// Internal hard delete method that doesn't save/sync - used by bulk operations
-    /// - Parameter uid: The UID of the item to permanently delete
-    /// - Returns: True if the item was found and deleted, false otherwise
-    @MainActor
-    private func hardDeleteItemInternal(uid: String) async -> Bool {
-        // Try to find and delete the item in each entity type
-        if await hardDeleteEntityInternal(of: Meal.self, uid: uid) { return true }
-        if await hardDeleteEntityInternal(of: Recipe.self, uid: uid) { return true }
-        if await hardDeleteEntityInternal(of: TodoItem.self, uid: uid) { return true }
-        if await hardDeleteEntityInternal(of: ShoppingListItem.self, uid: uid) { return true }
-        if await hardDeleteEntityInternal(of: User.self, uid: uid) { return true }
-
-        logger.warning("Item with UID \(uid) not found for hard delete")
-        return false
-    }
-
-    /// Restore an entity of a specific type by its UID
-    /// - Parameters:
-    ///   - type: The entity type to search
-    ///   - uid: The UID of the entity to restore
-    ///   - currentUser: The user performing the restore operation
-    /// - Returns: True if the entity was found and restored, false otherwise
     private func restoreEntity<T: PersistentModel & SyncableEntity>(
         of type: T.Type, uid: String, currentUser: User
-    ) async -> Bool {
-        let result = await restoreEntityInternal(of: type, uid: uid, currentUser: currentUser)
-        if result {
-            do {
-                try modelContext.save()
-                _ = syncService.pushLocalChanges()
-            } catch {
-                logger.error("Failed to save restore changes: \(error.localizedDescription)")
-                return false
-            }
-        }
-        return result
-    }
-
-    private func restoreEntityInternal<T: PersistentModel & SyncableEntity>(
-        of type: T.Type, uid: String, currentUser: User
-    ) async -> Bool {
+    ) -> Bool {
         do {
             let descriptor = FetchDescriptor<T>(
                 predicate: #Predicate<T> { entity in
@@ -629,9 +388,7 @@ extension CleanupService {
                 }
             )
 
-            let entities = try modelContext.fetch(descriptor)
-
-            if let entity = entities.first {
+            if let entity = try modelContext.fetch(descriptor).first {
                 entity.restore(currentUser: currentUser)
                 logger.debug("Restored \(String(describing: type)) with UID \(uid)")
                 return true
@@ -646,30 +403,21 @@ extension CleanupService {
         }
     }
 
-    /// Hard delete an entity of a specific type by its UID
-    /// - Parameters:
-    ///   - type: The entity type to search
-    ///   - uid: The UID of the entity to delete
-    /// - Returns: True if the entity was found and deleted, false otherwise
-    private func hardDeleteEntity<T: PersistentModel & SyncableEntity>(
-        of type: T.Type, uid: String
-    ) async -> Bool {
-        let result = await hardDeleteEntityInternal(of: type, uid: uid)
-        if result {
-            do {
-                try modelContext.save()
-                _ = syncService.pushLocalChanges()
-            } catch {
-                logger.error("Failed to save hard delete changes: \(error.localizedDescription)")
-                return false
-            }
-        }
-        return result
+    /// Hard delete a soft-deleted entity of any type by its UID. Does not save.
+    private func hardDeleteEntity(uid: String) -> Bool {
+        if hardDeleteEntity(of: Meal.self, uid: uid) { return true }
+        if hardDeleteEntity(of: Recipe.self, uid: uid) { return true }
+        if hardDeleteEntity(of: TodoItem.self, uid: uid) { return true }
+        if hardDeleteEntity(of: ShoppingListItem.self, uid: uid) { return true }
+        if hardDeleteEntity(of: User.self, uid: uid) { return true }
+
+        logger.warning("Item with UID \(uid) not found for hard delete")
+        return false
     }
 
-    private func hardDeleteEntityInternal<T: PersistentModel & SyncableEntity>(
+    private func hardDeleteEntity<T: PersistentModel & SyncableEntity>(
         of type: T.Type, uid: String
-    ) async -> Bool {
+    ) -> Bool {
         do {
             let descriptor = FetchDescriptor<T>(
                 predicate: #Predicate<T> { entity in
@@ -677,9 +425,7 @@ extension CleanupService {
                 }
             )
 
-            let entities = try modelContext.fetch(descriptor)
-
-            if let entity = entities.first {
+            if let entity = try modelContext.fetch(descriptor).first {
                 modelContext.delete(entity)
                 logger.debug("Hard deleted \(String(describing: type)) with UID \(uid)")
                 return true

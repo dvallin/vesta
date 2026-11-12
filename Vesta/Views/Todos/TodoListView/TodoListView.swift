@@ -26,7 +26,7 @@ struct TodoListView: View {
             AddTodoItemView(
                 selectedCategory: viewModel.selectedCategory,
                 selectedPriority: viewModel.selectedPriority ?? 4,
-                presetDueDate: viewModel.filterMode == .today
+                presetDueDate: viewModel.filterMode.presetsTodayDueDate
                     ? DateUtils.calendar.startOfDay(for: Date()) : nil
             )
         }

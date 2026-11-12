@@ -311,12 +311,15 @@ class MealEntityProcessorTests: XCTestCase {
         context.insert(meal)
         try context.save()
 
-        // Prepare update data with removed relationships
+        // Prepare update data with explicit nulls/empty list (absent keys would
+        // PRESERVE local values — see SyncableEntity conventions)
         let mealData: [String: Any] = [
             "uid": "existing-meal",
             "scalingFactor": 1.0,
             "mealType": "dinner",
-                // No recipeId, todoItemId, or shoppingListItemIds means remove these relationships
+            "recipeId": NSNull(),
+            "todoItemId": NSNull(),
+            "shoppingListItemIds": [],
         ]
 
         // Process the entity
@@ -328,6 +331,72 @@ class MealEntityProcessorTests: XCTestCase {
         XCTAssertNil(updatedMeal?.recipe)
         XCTAssertNil(updatedMeal?.todoItem)
         XCTAssertTrue(updatedMeal?.shoppingListItems.isEmpty ?? false)
+    }
+
+    func testAbsentRelationshipKeysPreserveMealRelationships() async throws {
+        // Create initial meal with relationships
+        let recipe = Fixtures.bolognese(owner: currentUser)
+        recipe.uid = "recipe-preserve"
+        let todoItem = Fixtures.todoItem(
+            title: "Cook pasta", details: "For dinner", owner: currentUser)
+        todoItem.uid = "todo-preserve"
+        let shoppingItem = Fixtures.shoppingListItem(name: "Spaghetti", owner: currentUser)
+        shoppingItem.uid = "shop-preserve"
+
+        let meal = Fixtures.dinner(
+            scalingFactor: 1.0,
+            recipe: recipe,
+            todoItem: todoItem,
+            owner: currentUser
+        )
+        meal.uid = "preserve-meal"
+        meal.shoppingListItems.append(shoppingItem)
+
+        context.insert(recipe)
+        context.insert(todoItem)
+        context.insert(shoppingItem)
+        context.insert(meal)
+        try context.save()
+
+        // Prepare update data WITHOUT any relationship keys (legacy/partial doc)
+        let mealData: [String: Any] = [
+            "uid": "preserve-meal",
+            "scalingFactor": 2.0,
+            "mealType": "dinner",
+        ]
+
+        // Process the entity
+        try await processor.process(entities: [mealData])
+
+        // Verify relationships are preserved
+        let updatedMeal = try mealService.fetchUnique(withUID: "preserve-meal")
+        XCTAssertNotNil(updatedMeal)
+        XCTAssertEqual(updatedMeal?.scalingFactor, 2.0)
+        XCTAssertEqual(updatedMeal?.owner?.uid, currentUser.uid)
+        XCTAssertEqual(updatedMeal?.recipe?.uid, recipe.uid)
+        XCTAssertEqual(updatedMeal?.todoItem?.uid, todoItem.uid)
+        XCTAssertEqual(updatedMeal?.shoppingListItems.map { $0.uid }, [shoppingItem.uid])
+    }
+
+    func testEmptyOwnerIdClearsMealOwner() async throws {
+        let meal = Fixtures.dinner(scalingFactor: 1.0, owner: currentUser)
+        meal.uid = "empty-owner-meal"
+
+        context.insert(meal)
+        try context.save()
+
+        let mealData: [String: Any] = [
+            "uid": "empty-owner-meal",
+            "scalingFactor": 1.0,
+            "mealType": "dinner",
+            "ownerId": "",
+        ]
+
+        try await processor.process(entities: [mealData])
+
+        let updatedMeal = try mealService.fetchUnique(withUID: "empty-owner-meal")
+        XCTAssertNotNil(updatedMeal)
+        XCTAssertNil(updatedMeal?.owner)
     }
 
     func testProcessMealWithoutUID() async throws {

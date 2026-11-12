@@ -67,35 +67,41 @@ class EntityProcessorCoordinator {
         )
     }
 
+    /// Processes pulled entities, keyed by their `entityType` names
+    /// ("User", "TodoItem", "Recipe", "Meal", "ShoppingListItem") as emitted by
+    /// the API client. Processing order matters for resolving cross-entity
+    /// references (e.g. meals reference recipes and todo items).
     @MainActor
     func processEntities(_ entityData: [String: [[String: Any]]]) async throws {
         self.logger.info("Processing entities from received data")
 
         // Process users first since other entities might reference them
-        if let userEntities = entityData["users"] {
+        if let userEntities = entityData["User"] {
             try await userProcessor.process(entities: userEntities)
         }
 
         // Process recipes before meals because meals can reference recipes
-        if let recipeEntities = entityData["recipes"] {
+        if let recipeEntities = entityData["Recipe"] {
             try await recipeProcessor.process(entities: recipeEntities)
         }
 
         // Process todoItems and meals before shopping items as they might be referenced
-        if let todoItemEntities = entityData["todoItems"] {
-            try await todoItemProcessor.process(
-                entities: todoItemEntities)
+        if let todoItemEntities = entityData["TodoItem"] {
+            try await todoItemProcessor.process(entities: todoItemEntities)
         }
 
-        if let mealEntities = entityData["meals"] {
+        if let mealEntities = entityData["Meal"] {
             try await mealProcessor.process(entities: mealEntities)
         }
 
         // Process shopping items last since they can reference everything else
-        if let shoppingListItemEntities = entityData["shoppingListItems"] {
-            try await shoppingListItemProcessor.process(
-                entities: shoppingListItemEntities
-            )
+        if let shoppingListItemEntities = entityData["ShoppingListItem"] {
+            try await shoppingListItemProcessor.process(entities: shoppingListItemEntities)
+        }
+
+        let knownKeys: Set<String> = ["User", "Recipe", "TodoItem", "Meal", "ShoppingListItem"]
+        for key in entityData.keys where !knownKeys.contains(key) {
+            self.logger.warning("Unknown entity type: \(key)")
         }
 
         self.logger.info("Entity processing completed successfully")

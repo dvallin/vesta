@@ -45,7 +45,7 @@ import SwiftUI
 
         if saveContext() {
             HapticFeedbackManager.shared.generateImpactFeedback(style: .medium)
-            _ = syncService?.pushLocalChanges()
+            Task { await syncService?.pushLocalChanges() }
 
             let id = UUID()
             let toastMessage = ToastMessage(
@@ -75,7 +75,7 @@ import SwiftUI
         todoItem.setIsCompleted(isCompleted: false, currentUser: currentUser)
         if saveContext() {
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .success)
-            _ = syncService?.pushLocalChanges()
+            Task { await syncService?.pushLocalChanges() }
             toastMessages.removeAll { $0.id == id }
         }
     }
@@ -112,7 +112,7 @@ import SwiftUI
 
         if saveContext() {
             HapticFeedbackManager.shared.generateImpactFeedback(style: .medium)
-            _ = syncService?.pushLocalChanges()
+            Task { await syncService?.pushLocalChanges() }
         }
     }
 

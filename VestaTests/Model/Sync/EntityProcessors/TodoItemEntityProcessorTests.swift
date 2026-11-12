@@ -279,11 +279,16 @@ class TodoItemEntityProcessorTests: XCTestCase {
         todoItem.markAsSynced()
         context.insert(todoItem)
 
-        // And updated entity data without relationships
+        // And updated entity data with explicit nulls (absent keys would PRESERVE
+        // local values — see SyncableEntity conventions)
         let updatedData: [String: Any] = [
             "uid": todoItem.uid,
             "title": "Todo without Relationships",
             "details": "All relationships have been removed",
+            "ownerId": NSNull(),
+            "mealId": NSNull(),
+            "shoppingListItemId": NSNull(),
+            "categoryName": NSNull(),
         ]
 
         // When we process the entity
@@ -297,6 +302,79 @@ class TodoItemEntityProcessorTests: XCTestCase {
         XCTAssertNil(updatedTodo?.shoppingListItem)
         XCTAssertNil(updatedTodo?.category)
     }
+
+    @MainActor
+    func testAbsentRelationshipKeysPreserveRelationships() async throws {
+        // Given an existing todo item with all relationships
+        let owner = User(uid: "owner-preserve", email: "owner@example.com", displayName: "Owner")
+        let meal = createTestMeal(name: "Meal to Preserve", owner: owner)
+        meal.uid = "meal-to-preserve"
+        let shoppingItem = createTestShoppingListItem(name: "Item to Preserve", owner: owner)
+        shoppingItem.uid = "shopping-to-preserve"
+        let category = todoItemCategoryService.fetchOrCreate(named: "Category to Preserve")
+
+        context.insert(owner)
+        context.insert(meal)
+        context.insert(shoppingItem)
+
+        let todoItem = Fixtures.todoItem(
+            title: "Todo with Relationships",
+            details: "All relationships should survive a partial update",
+            category: category,
+            owner: owner
+        )
+        todoItem.uid = "preserve-todo-123"
+        todoItem.meal = meal
+        todoItem.shoppingListItem = shoppingItem
+        todoItem.markAsSynced()
+        context.insert(todoItem)
+
+        // And updated entity data WITHOUT any relationship keys (legacy/partial doc)
+        let updatedData: [String: Any] = [
+            "uid": todoItem.uid,
+            "title": "Partially Updated Todo",
+            "details": "Only scalar fields are updated",
+        ]
+
+        // When we process the entity
+        try await processor.process(entities: [updatedData])
+
+        // Then relationships must be preserved
+        let updatedTodo = try todoItemService.fetchUnique(withUID: todoItem.uid)
+        XCTAssertNotNil(updatedTodo)
+        XCTAssertEqual(updatedTodo?.title, "Partially Updated Todo")
+        XCTAssertEqual(updatedTodo?.owner?.uid, owner.uid)
+        XCTAssertEqual(updatedTodo?.meal?.uid, meal.uid)
+        XCTAssertEqual(updatedTodo?.shoppingListItem?.uid, shoppingItem.uid)
+        XCTAssertEqual(updatedTodo?.category?.name, "Category to Preserve")
+    }
+
+    @MainActor
+    func testEmptyOwnerIdClearsOwner() async throws {
+        // Given an existing todo item with an owner
+        let todoItem = Fixtures.todoItem(
+            title: "Owned Todo", details: "Has an owner", owner: currentUser)
+        todoItem.uid = "empty-owner-todo-123"
+        todoItem.markAsSynced()
+        context.insert(todoItem)
+
+        // And updated entity data with an empty ownerId (how toDTO encodes "no owner")
+        let updatedData: [String: Any] = [
+            "uid": todoItem.uid,
+            "title": "Owned Todo",
+            "details": "Has an owner",
+            "ownerId": "",
+        ]
+
+        // When we process the entity
+        try await processor.process(entities: [updatedData])
+
+        // Then the owner should be cleared
+        let updatedTodo = try todoItemService.fetchUnique(withUID: todoItem.uid)
+        XCTAssertNotNil(updatedTodo)
+        XCTAssertNil(updatedTodo?.owner)
+    }
+
 
     @MainActor
     func testProcessTodoItemWithoutUID() async throws {

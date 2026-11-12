@@ -72,7 +72,7 @@ import SwiftUI
 
         if saveContext() {
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .success)
-            _ = syncService?.pushLocalChanges()
+            Task { await syncService?.pushLocalChanges() }
         }
 
         dismiss?()

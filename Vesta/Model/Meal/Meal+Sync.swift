@@ -6,6 +6,7 @@ extension Meal {
     func toDTO() -> [String: Any] {
         var dto: [String: Any] = [
             "entityType": "Meal",
+            "localRevision": localRevision,
             "uid": uid,
             "ownerId": owner?.uid ?? "",
             "isShared": isShared,

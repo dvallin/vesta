@@ -6,6 +6,7 @@ extension ShoppingListItem {
     func toDTO() -> [String: Any] {
         var dto: [String: Any] = [
             "entityType": "ShoppingListItem",
+            "localRevision": localRevision,
             "uid": uid,
             "ownerId": owner?.uid ?? "",
             "isShared": isShared,

@@ -270,11 +270,13 @@ class ShoppingListItemEntityProcessorTests: XCTestCase {
         context.insert(shoppingItem)
         try context.save()
 
-        // Prepare update data with removed relationships
+        // Prepare update data with explicit null/empty list (absent keys would
+        // PRESERVE local values — see SyncableEntity conventions)
         let shoppingItemData: [String: Any] = [
             "uid": "existing-item",
             "name": "Carrots",
-                // No todoItemId or mealIds means remove these relationships
+            "todoItemId": NSNull(),
+            "mealIds": [],
         ]
 
         // Process the entity
@@ -285,6 +287,64 @@ class ShoppingListItemEntityProcessorTests: XCTestCase {
         XCTAssertNotNil(updatedItem)
         XCTAssertNil(updatedItem?.todoItem)
         XCTAssertTrue(updatedItem?.meals.isEmpty ?? false)
+    }
+
+    func testAbsentRelationshipKeysPreserveShoppingListItemRelationships() async throws {
+        // Create initial shopping item with relationships
+        let todoItem = Fixtures.todoItem(
+            title: "Buy groceries", details: "For dinner", owner: currentUser)
+        todoItem.uid = "todo-preserve"
+        let meal = Fixtures.dinner(scalingFactor: 1.0, owner: currentUser)
+        meal.uid = "meal-preserve"
+
+        let shoppingItem = Fixtures.shoppingListItem(
+            name: "Carrots",
+            todoItem: todoItem,
+            owner: currentUser
+        )
+        shoppingItem.uid = "preserve-item"
+        shoppingItem.meals.append(meal)
+
+        context.insert(todoItem)
+        context.insert(meal)
+        context.insert(shoppingItem)
+        try context.save()
+
+        // Prepare update data WITHOUT any relationship keys (legacy/partial doc)
+        let shoppingItemData: [String: Any] = [
+            "uid": "preserve-item",
+            "name": "Carrots",
+        ]
+
+        // Process the entity
+        try await processor.process(entities: [shoppingItemData])
+
+        // Verify relationships are preserved
+        let updatedItem = try shoppingListItemService.fetchUnique(withUID: "preserve-item")
+        XCTAssertNotNil(updatedItem)
+        XCTAssertEqual(updatedItem?.todoItem?.uid, todoItem.uid)
+        XCTAssertEqual(updatedItem?.meals.map { $0.uid }, [meal.uid])
+        XCTAssertEqual(updatedItem?.owner?.uid, currentUser.uid)
+    }
+
+    func testEmptyOwnerIdClearsShoppingListItemOwner() async throws {
+        let shoppingItem = Fixtures.shoppingListItem(name: "Carrots", owner: currentUser)
+        shoppingItem.uid = "empty-owner-item"
+
+        context.insert(shoppingItem)
+        try context.save()
+
+        let shoppingItemData: [String: Any] = [
+            "uid": "empty-owner-item",
+            "name": "Carrots",
+            "ownerId": "",
+        ]
+
+        try await processor.process(entities: [shoppingItemData])
+
+        let updatedItem = try shoppingListItemService.fetchUnique(withUID: "empty-owner-item")
+        XCTAssertNotNil(updatedItem)
+        XCTAssertNil(updatedItem?.owner)
     }
 
     func testProcessShoppingListItemWithoutUID() async throws {

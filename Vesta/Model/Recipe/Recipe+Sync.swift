@@ -6,6 +6,7 @@ extension Recipe {
     func toDTO() -> [String: Any] {
         var dto: [String: Any] = [
             "entityType": "Recipe",
+            "localRevision": localRevision,
             "uid": uid,
             "ownerId": owner?.uid ?? "",
             "isShared": isShared,

@@ -162,7 +162,7 @@ import SwiftUI
 
             NotificationManager.shared.scheduleNotification(for: item)
 
-            _ = syncService?.pushLocalChanges()
+            Task { await syncService?.pushLocalChanges() }
 
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .success)
             dismiss!()

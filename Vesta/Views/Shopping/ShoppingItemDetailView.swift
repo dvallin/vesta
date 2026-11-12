@@ -185,7 +185,7 @@ struct ShoppingItemDetailView: View {
 
         do {
             try modelContext.save()
-            _ = syncService.pushLocalChanges()
+            Task { await syncService.pushLocalChanges() }
         } catch {}
     }
 }

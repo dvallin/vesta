@@ -2,496 +2,290 @@ import Combine
 import Foundation
 import OSLog
 import SwiftData
-import os
 
-enum SyncError: Error {
-    case apiError(Error)
-    case networkError(Error)
-    case unknown
-    case notAuthenticated
-}
-
-/// Service responsible for synchronizing entities marked as dirty to the backend
+/// Service responsible for synchronizing entities marked as dirty to the backend.
+///
+/// All mutation of SwiftData happens on the MainActor. The public surface is
+/// deliberately small:
+/// - `startSync()`/`stopSync()` manage the lifecycle (initial pull, real-time
+///   subscription, periodic push).
+/// - `pushLocalChanges()` uploads dirty entities and clears their dirty flag
+///   (unless they were edited again mid-flight — see `markAsSynced(ifNotDirtiedSince:)`).
+/// - `pullChanges()` fetches remote changes and applies them via the entity
+///   processor coordinator.
+@MainActor
 class SyncService: ObservableObject {
-    private var modelContext: ModelContext
-    private var users: UserService
-    private var auth: UserAuthService
-    private var meals: MealService
-    private var todoItems: TodoItemService
-    private var todoItemCategories: TodoItemCategoryService
-    private var recipes: RecipeService
-    private var shoppingItems: ShoppingListItemService
-    private var entityProcessorCoordinator: EntityProcessorCoordinator
+    private let modelContext: ModelContext
+    private let auth: UserAuthService
+    private let apiClient: SyncAPIClient
+    private let entityProcessors: EntityProcessorCoordinator
 
-    private var cancellables = Set<AnyCancellable>()
-    private var syncTimer: Timer?
-    private var isSyncing = false
+    private var syncTask: Task<Void, Never>?
     private var realTimeSubscription: AnyCancellable?
-
-    @Published private(set) var isSyncEnabled: Bool = false
+    /// The push currently in flight, so a concurrent caller can wait for it instead of
+    /// having its push discarded.
+    private var currentPushTask: Task<SyncPushOutcome, Never>?
 
     private let logger = Logger(subsystem: "com.app.Vesta", category: "Synchronization")
-    private let pushInterval: TimeInterval = 60  // seconds - push local changes every minute
-    private let initialPullDelay: TimeInterval = 2  // seconds - delay before initial pull
+    private let pushInterval: Duration = .seconds(60)  // push local changes every minute
+    private let initialPullDelay: Duration = .seconds(2)  // let the app finish loading first
 
-    // API client is now typed with the SyncAPIClient protocol
-    private let apiClient: SyncAPIClient
-
-    public init(
+    init(
         apiClient: SyncAPIClient = FirebaseAPIClient(),
-        auth: UserAuthService, users: UserService,
-        todoItemCategories: TodoItemCategoryService, meals: MealService, todoItems: TodoItemService,
-        recipes: RecipeService, shoppingItems: ShoppingListItemService,
+        auth: UserAuthService,
+        entityProcessors: EntityProcessorCoordinator,
         modelContext: ModelContext
     ) {
         self.apiClient = apiClient
-        self.modelContext = modelContext
         self.auth = auth
-        self.users = users
-        self.todoItemCategories = todoItemCategories
-        self.meals = meals
-        self.todoItems = todoItems
-        self.recipes = recipes
-        self.shoppingItems = shoppingItems
-
-        // Initialize the entity processor coordinator
-        self.entityProcessorCoordinator = EntityProcessorCoordinator(
-            modelContext: modelContext,
-            users: users,
-            todoItems: todoItems,
-            todoItemCategories: todoItemCategories,
-            meals: meals,
-            recipes: recipes,
-            shoppingItems: shoppingItems,
-            logger: logger
-        )
+        self.entityProcessors = entityProcessors
+        self.modelContext = modelContext
     }
 
-    /// Start sync operations: initial pull + subscribe to changes + periodic push
+    /// Start sync operations: initial pull + real-time subscription + periodic push.
     func startSync() {
         stopSync()
 
         self.logger.info("Starting sync service")
-        isSyncEnabled = true
 
-        // Perform initial pull after a short delay to allow the app to finish loading
-        DispatchQueue.main.asyncAfter(deadline: .now() + initialPullDelay) { [weak self] in
-            guard let self = self else { return }
+        syncTask = Task { [weak self] in
+            try? await Task.sleep(for: initialPullDelay)
+            guard let self, !Task.isCancelled else { return }
 
-            // Step 1: Perform initial pull from Firebase
-            self.self.logger.info("Performing initial pull from Firebase")
-            self.pullChangesFromFirebase().sink(
-                receiveCompletion: { completion in
-                    if case .failure(let error) = completion {
-                        self.self.logger.error("Initial pull failed: \(error)")
-                    }
+            // Step 1: initial pull from Firebase
+            self.logger.info("Performing initial pull from Firebase")
+            do {
+                try await self.pullChanges()
+                self.logger.info("Initial pull completed successfully")
+            } catch {
+                self.logger.error("Initial pull failed: \(error.localizedDescription)")
+            }
 
-                    // Step 2: Set up real-time subscription (even if initial pull failed)
-                    self.setupRealTimeSubscription()
-                },
-                receiveValue: { _ in
-                    self.self.logger.info("Initial pull completed successfully")
+            // Step 2: real-time subscription (even if the initial pull failed)
+            guard !Task.isCancelled else { return }
+            self.setupRealTimeSubscription()
+
+            // Step 3: periodic push of local changes
+            while !Task.isCancelled {
+                try? await Task.sleep(for: pushInterval)
+                guard !Task.isCancelled else { break }
+                self.logger.info("Performing scheduled push of local changes")
+                do {
+                    try await self.pushLocalChanges()
+                    self.logger.info("Scheduled push completed successfully")
+                } catch {
+                    self.logger.error("Scheduled push failed: \(error.localizedDescription)")
                 }
-            )
-            .store(in: &self.cancellables)
-
-            // Step 3: Schedule periodic push for local changes
-            self.schedulePeriodicalPush()
+            }
         }
     }
 
-    /// Set up real-time subscription to Firebase updates
+    /// Stop all sync operations.
+    func stopSync() {
+        self.logger.info("Stopping sync service")
+
+        syncTask?.cancel()
+        syncTask = nil
+
+        realTimeSubscription?.cancel()
+        realTimeSubscription = nil
+    }
+
+    /// Push all dirty entities to the backend in one pass (the API client
+    /// handles Firestore's per-batch operation limits internally).
+    ///
+    /// Returns what happened instead of throwing, because the call sites use `try?`: a
+    /// thrown-and-swallowed error and a deliberate no-op look identical to the caller, so
+    /// a dropped push could never be noticed. A push requested while another is in flight
+    /// waits for that one and then runs itself rather than returning early.
+    @discardableResult
+    func pushLocalChanges() async -> SyncPushOutcome {
+        // If a push is already running, wait for it to finish and then push whatever is
+        // still dirty. Returning early would discard this request, which is how the
+        // background flush used to be lost whenever the timer push happened to overlap it.
+        if let inFlight = currentPushTask {
+            await inFlight.value
+        }
+
+        let task = Task { @MainActor [weak self] in
+            await self?.performPush() ?? .failed
+        }
+        currentPushTask = task
+        let outcome = await task.value
+        if currentPushTask == task {
+            currentPushTask = nil
+        }
+        return outcome
+    }
+
+    private func performPush() async -> SyncPushOutcome {
+        let dirtyEntities = fetchAllDirty()
+
+        guard !dirtyEntities.isEmpty else { return .nothingToPush }
+
+        self.logger.info("Pushing \(dirtyEntities.count) dirty entities to Firebase")
+
+        // Pair each entity with the revision we are actually about to send, so the
+        // acknowledgement below clears exactly that revision. An edit made while the
+        // push is in flight produces a higher revision and stays pending.
+        let pushedRevisions = dirtyEntities.map { ($0, $0.localRevision) }
+
+        do {
+            try await apiClient.syncEntities(dtos: dirtyEntities.map { $0.toDTO() })
+        } catch {
+            // The entities stay dirty, so the next cycle retries them.
+            self.logger.error("Push failed: \(error.localizedDescription, privacy: .public)")
+            return .failed
+        }
+
+        for (entity, pushedRevision) in pushedRevisions {
+            entity.markAsSynced(acknowledging: pushedRevision)
+        }
+
+        do {
+            try modelContext.save()
+        } catch {
+            self.logger.error("Failed to save after push: \(error.localizedDescription)")
+            return .failed
+        }
+
+        return .pushed(count: dirtyEntities.count)
+    }
+
+    /// Pull remote changes and apply them to the local database.
+    func pullChanges() async throws {
+        guard let currentUser = auth.currentUser else {
+            self.logger.error("Cannot pull changes: user not authenticated")
+            throw SyncServiceError.notAuthenticated
+        }
+
+        self.logger.info("Pulling changes from Firebase")
+        let entityData = try await apiClient.fetchUpdatedEntities(userId: currentUser.uid)
+        try await processReceivedEntities(entityData)
+    }
+
+    // MARK: - Private methods
+
+    /// Collects the dirty entities of every synced type.
+///
+/// One list for the whole push path. It was previously spelled out inline at the call
+/// site, which is why the fan-out had to be written as an unreadable chain of `+`.
+private func fetchAllDirty() -> [any SyncableEntity] {
+    var result: [any SyncableEntity] = []
+
+    func collect<T: PersistentModel & SyncableEntity>(_ type: T.Type) {
+        let fetched: [T] = (try? fetchDirty(type)) ?? []
+        result += fetched
+    }
+
+    collect(User.self)
+    collect(TodoItem.self)
+    collect(Recipe.self)
+    collect(Meal.self)
+    collect(ShoppingListItem.self)
+    return result
+}
+
+/// The synced entity types, in the order they are pushed.
+///
+/// Erased because Swift has no way to spell "a metatype whose instance conforms to both
+/// protocols" in a collection; each element is passed straight to `fetchDirty`, which
+/// re-establishes the constraints.
+private static let syncedEntityTypes: [any PersistentModel.Type] = [
+    User.self, TodoItem.self, Recipe.self, Meal.self, ShoppingListItem.self,
+]
+
+private func fetchDirty<T: PersistentModel & SyncableEntity>(_ type: T.Type) throws -> [T] {
+        try modelContext.fetch(FetchDescriptor<T>(predicate: #Predicate<T> { $0.dirty == true }))
+    }
+
+    private func processReceivedEntities(_ entityData: [String: [[String: Any]]]) async throws {
+        let entityCount = entityData.values.reduce(0) { $0 + $1.count }
+        guard entityCount > 0 else {
+            self.logger.info("No new updates from Firebase")
+            return
+        }
+
+        self.logger.info("Processing \(entityCount) entities received from Firebase")
+        try await entityProcessors.processEntities(entityData)
+        try modelContext.save()
+    }
+
     private func setupRealTimeSubscription() {
         guard let currentUser = auth.currentUser else {
-            self.logger.error("Cannot subscribe to updates: User not authenticated")
+            self.logger.error("Cannot subscribe to updates: user not authenticated")
             return
         }
 
         self.logger.info("Setting up real-time subscription for user: \(currentUser.uid)")
 
-        realTimeSubscription = apiClient.subscribeToEntityUpdates(for: currentUser.uid) {
-            [weak self] entityData in
-            guard let self = self else { return }
-
-            self.self.logger.info(
-                "Received real-time update with \(entityData.values.map { $0.count }.reduce(0, +)) entities"
-            )
-
-            // Process the received entities
-            self.processReceivedEntities(entityData, currentUser: currentUser)
-                .sink(
-                    receiveCompletion: { completion in
-                        if case .failure(let error) = completion {
-                            self.self.logger.error("Error processing real-time update: \(error)")
-                        }
-                    },
-                    receiveValue: { _ in
-                        self.self.logger.debug("Real-time update processed successfully")
-                    }
-                )
-                .store(in: &self.cancellables)
-        }
-    }
-
-    /// Schedule periodic push of local changes
-    private func schedulePeriodicalPush() {
-        syncTimer = Timer.scheduledTimer(withTimeInterval: pushInterval, repeats: true) {
-            [weak self] _ in
-            guard let self = self else { return }
-            self.self.logger.info("Performing scheduled push of local changes")
-
-            // Only push local changes if we're not already syncing
-            guard !self.isSyncing else {
-                self.self.logger.info("Skipping scheduled push because sync is already in progress")
-                return
-            }
-
-            // Push local changes to the server
-            self.pushLocalChanges()
-                .sink(
-                    receiveCompletion: { completion in
-                        if case .failure(let error) = completion {
-                            self.self.logger.error("Scheduled push failed: \(error)")
-                        }
-                    },
-                    receiveValue: { _ in
-                        self.self.logger.info("Scheduled push completed successfully")
-                    }
-                )
-                .store(in: &self.cancellables)
-        }
-    }
-
-    /// Stop all sync operations
-    func stopSync() {
-        self.logger.info("Stopping sync service")
-
-        // Cancel scheduled timer
-        syncTimer?.invalidate()
-        syncTimer = nil
-
-        // Cancel real-time subscription
-        realTimeSubscription?.cancel()
-        realTimeSubscription = nil
-
-        isSyncEnabled = false
-    }
-
-    // MARK: - Private methods
-
-    /// Force a manual sync - pushes local changes to Firebase and then pulls any changes
-    func performManualSync() -> AnyPublisher<Void, SyncError> {
-        guard !isSyncing else {
-            return Just(())
-                .setFailureType(to: SyncError.self)
-                .eraseToAnyPublisher()
-        }
-
-        self.logger.info("Starting manual sync")
-        isSyncing = true
-
-        return pushLocalChanges()
-            .flatMap { [weak self] _ -> AnyPublisher<Void, SyncError> in
-                guard let self = self else {
-                    return Fail(error: SyncError.unknown).eraseToAnyPublisher()
-                }
-                return self.pullChangesFromFirebase()
-            }
-            .handleEvents(receiveCompletion: { [weak self] completion in
-                self?.isSyncing = false
-
-                if case .finished = completion {
-                    self?.self.logger.info("Manual sync completed successfully")
-                } else if case .failure(let error) = completion {
-                    self?.self.logger.error("Manual sync failed: \(error)")
-                }
-            })
-            .eraseToAnyPublisher()
-    }
-
-    /// Push local changes to the server
-    func pushLocalChanges() -> AnyPublisher<Void, SyncError> {
-        self.logger.info("Pushing local changes to Firebase")
-
-        return Future { [weak self] promise in
-            guard let self = self else {
-                promise(.failure(.unknown))
-                return
-            }
-
-            let pushOperations = [
-                self.syncEntities(of: User.self),
-                self.syncEntities(of: TodoItem.self),
-                self.syncEntities(of: Recipe.self),
-                self.syncEntities(of: Meal.self),
-                self.syncEntities(of: ShoppingListItem.self),
-            ]
-
-            // Execute each operation in sequence
-            let publisher = pushOperations.publisher
-                .flatMap(maxPublishers: .max(1)) { $0 }
-                .collect()
-                .map { _ in () }  // Convert successful result to Void
-                .mapError { $0 }
-                .eraseToAnyPublisher()
-
-            publisher.sink(
-                receiveCompletion: { completion in
-                    switch completion {
-                    case .finished:
-                        self.self.logger.info("Successfully pushed local changes")
-                        promise(.success(()))
-                    case .failure(let error):
-                        self.self.logger.error("Error pushing local changes: \(error)")
-                        promise(.failure(error))
-                    }
-                },
-                receiveValue: { _ in }
-            )
-            .store(in: &self.cancellables)
-        }.eraseToAnyPublisher()
-    }
-
-    private func syncEntities<T: PersistentModel & SyncableEntity>(of type: T.Type) -> Future<
-        Void, SyncError
-    > {
-        return Future { [weak self] promise in
-            guard let self = self else {
-                promise(.failure(.unknown))
-                return
-            }
-
-            // Fetch dirty entities of this type
-            let descriptor = FetchDescriptor<T>(predicate: #Predicate<T> { $0.dirty == true })
-
-            do {
-                let dirtyEntities = try modelContext.fetch(descriptor)
-
-                guard !dirtyEntities.isEmpty else {
-                    // No dirty entities to sync
-                    promise(.success(()))
-                    return
-                }
-
-                print("Found \(dirtyEntities.count) dirty \(String(describing: T.self))s to sync")
-
-                // Process entities in batches for better performance
-                let batches = stride(from: 0, to: dirtyEntities.count, by: 25).map {
-                    Array(dirtyEntities[$0..<min($0 + 25, dirtyEntities.count)])
-                }
-
-                // Create a publisher chain to process batches sequentially
-                var batchPublisher = Just(()).setFailureType(to: SyncError.self)
-                    .eraseToAnyPublisher()
-
-                for batch in batches {
-                    batchPublisher = batchPublisher.flatMap {
-                        [weak self] _ -> AnyPublisher<Void, SyncError> in
-                        guard let self = self else {
-                            return Fail(error: SyncError.unknown).eraseToAnyPublisher()
-                        }
-                        return self.syncBatch(batch)
-                    }.eraseToAnyPublisher()
-                }
-
-                batchPublisher
-                    .sink(
-                        receiveCompletion: { completion in
-                            switch completion {
-                            case .finished:
-                                promise(.success(()))
-                            case .failure(let error):
-                                promise(.failure(error))
-                            }
-                        }, receiveValue: { _ in }
-                    )
-                    .store(in: &self.cancellables)
-
-            } catch {
-                print("Error fetching dirty \(String(describing: T.self))s: \(error)")
-                promise(.failure(.unknown))
-            }
-        }
-    }
-
-    private func syncBatch<T: PersistentModel & SyncableEntity>(
-        _ entities: [T]
-    ) -> AnyPublisher<Void, SyncError> {
-        return Future { [weak self] promise in
-            guard let self = self else {
-                promise(.failure(.unknown))
-                return
-            }
-
-            // Convert entities to DTOs for API
-            let dtos = entities.map { $0.toDTO() }
-
-            // Call appropriate API endpoint based on entity type
-            let entityName = String(describing: T.self).lowercased()
-
-            self.apiClient.syncEntities(dtos: dtos)
-                .sink(
-                    receiveCompletion: { completion in
-                        switch completion {
-                        case .finished:
-                            // Dispatch to main actor to update entities
-                            Task { @MainActor in
-                                // Mark entities as synced
-                                entities.forEach { entity in
-                                    entity.markAsSynced()
-                                }
-
-                                // Save context
-                                do {
-                                    try self.modelContext.save()
-                                    promise(.success(()))
-                                } catch {
-                                    print("Error saving context after sync: \(error)")
-                                    promise(.failure(.unknown))
-                                }
-                            }
-
-                        case .failure(let error):
-                            print("Error syncing \(entityName): \(error)")
-                            promise(.failure(.apiError(error)))
-                        }
-                    }, receiveValue: { _ in }
-                )
-                .store(in: &self.cancellables)
-        }.eraseToAnyPublisher()
-    }
-
-    /// Pull down changes from Firebase and update the local database
-    func pullChangesFromFirebase() -> AnyPublisher<Void, SyncError> {
-        self.logger.info("Pulling changes from Firebase")
-
-        return Future { [weak self] promise in
-            guard let self = self else {
-                promise(.failure(.unknown))
-                return
-            }
-
-            // Check if user is authenticated
-            guard let currentUser = self.auth.currentUser
-            else {
-                self.self.logger.error("Cannot pull changes: User not authenticated")
-                promise(.failure(.notAuthenticated))
-                return
-            }
-
-            self.apiClient.fetchUpdatedEntities(userId: currentUser.uid)
-                .sink(
-                    receiveCompletion: { completion in
-                        switch completion {
-                        case .finished:
-                            // Completion is handled in the receiveValue handler
-                            break
-                        case .failure(let error):
-                            self.self.logger.error(
-                                "Error pulling changes: \(error.localizedDescription)")
-                            promise(.failure(.apiError(error)))
-                        }
-                    },
-                    receiveValue: { [weak self] entityData in
-                        guard let self = self else {
-                            promise(.failure(.unknown))
-                            return
-                        }
-
-                        let entityCount = entityData.values.map { $0.count }.reduce(0, +)
-                        if entityCount > 0 {
-                            self.self.logger.info(
-                                "Received \(entityCount) updated entities from Firebase")
-                        } else {
-                            self.self.logger.info("No new updates from Firebase")
-                            promise(.success(()))
-                            return
-                        }
-
-                        self.processReceivedEntities(entityData, currentUser: currentUser)
-                            .sink(
-                                receiveCompletion: { completion in
-                                    switch completion {
-                                    case .finished:
-                                        self.self.logger.info(
-                                            "Successfully processed pulled entities")
-                                        promise(.success(()))
-                                    case .failure(let error):
-                                        self.self.logger.error(
-                                            "Error processing pulled entities: \(error)")
-                                        promise(.failure(error))
-                                    }
-                                },
-                                receiveValue: { _ in }
-                            )
-                            .store(in: &self.cancellables)
-                    }
-                )
-                .store(in: &self.cancellables)
-        }.eraseToAnyPublisher()
-    }
-
-    private func processReceivedEntities(_ entityData: [String: [[String: Any]]], currentUser: User)
-        -> Future<Void, SyncError>
-    {
-        return Future { [weak self] promise in
-            guard let self = self else {
-                promise(.failure(.unknown))
-                return
-            }
-
-            // Create a task context for processing entities
-            Task {
-                // Process each entity type on the MainActor
-                await MainActor.run {
-                    Task {
-                        do {
-                            // Map the API entity types to our internal structure
-                            let mappedEntityData = self.mapEntityTypes(entityData)
-
-                            // Process all entities using the coordinator
-                            try await self.entityProcessorCoordinator.processEntities(
-                                mappedEntityData
-                            )
-
-                            // Save all changes
-                            try self.modelContext.save()
-
-                            // Complete successfully
-                            promise(.success(()))
-                        } catch {
-                            self.logger.error("Error processing entities: \(error)")
-                            promise(.failure(.unknown))
-                        }
+        realTimeSubscription = apiClient.subscribeToEntityUpdates(
+            for: currentUser.uid,
+            onUpdate: { [weak self] entityData in
+                guard let self else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    do {
+                        try await self.processReceivedEntities(entityData)
+                        self.logger.debug("Real-time update processed successfully")
+                    } catch {
+                        self.logger.error(
+                            "Error processing real-time update: \(error.localizedDescription)")
                     }
                 }
+            },
+            onRemoval: { [weak self] removals in
+                guard let self else { return }
+                Task { @MainActor [weak self] in
+                    self?.applyRemovals(removals)
+                }
             }
-        }
+        )
     }
 
-    /// Maps the API entity type names to our internal entity names
-    private func mapEntityTypes(_ entityData: [String: [[String: Any]]]) -> [String: [[String:
-        Any]]]
-    {
-        var mappedData: [String: [[String: Any]]] = [:]
+    /// Applies documents that left a snapshot's result set.
+    ///
+    /// A friend unsharing or deleting an entity reaches us as a removal, and keeping the
+    /// local copy is what left ghost entities on devices with no error anywhere. Our own
+    /// removals are left to the 30-day trash lifecycle.
+    ///
+    /// Internal rather than private so the removal path can be tested directly: driving it
+    /// through `startSync` would depend on the initial-pull delay *and* on a real
+    /// FirebaseAuth session, neither of which this test needs to assert the behaviour.
+    func applyRemovals(_ removals: [SyncRemoval]) {
+        guard let currentUser = auth.currentUser else { return }
 
-        for (entityType, entities) in entityData {
-            switch entityType {
-            case "User":
-                mappedData["users"] = entities
-            case "TodoItem":
-                mappedData["todoItems"] = entities
-            case "Recipe":
-                mappedData["recipes"] = entities
-            case "Meal":
-                mappedData["meals"] = entities
-            case "ShoppingListItem":
-                mappedData["shoppingListItems"] = entities
-            default:
-                self.logger.warning("Unknown entity type: \(entityType)")
+        let resolver = SyncRemovalResolver(modelContext: modelContext)
+        var deleted = 0
+        for removal in removals {
+            if resolver.resolve(removal, currentUser: currentUser) == .deleteLocalCopy {
+                deleted += 1
             }
         }
 
-        return mappedData
+        guard deleted > 0 else { return }
+        do {
+            try resolver.commit()
+            self.logger.debug("Removed \(deleted) locally deleted or unshared entities")
+        } catch {
+            self.logger.error("Failed to apply removals: \(error.localizedDescription)")
+        }
     }
+}
+
+enum SyncServiceError: Error {
+    case notAuthenticated
+}
+
+/// What a push actually did.
+///
+/// Reported rather than thrown because every caller uses `try?`: a swallowed error and a
+/// deliberate no-op are indistinguishable at the call site, so a dropped push was invisible.
+enum SyncPushOutcome: Equatable {
+    /// Nothing was dirty.
+    case nothingToPush
+    /// These entities were pushed and acknowledged.
+    case pushed(count: Int)
+    /// The push failed; the entities remain dirty for the next cycle.
+    case failed
 }

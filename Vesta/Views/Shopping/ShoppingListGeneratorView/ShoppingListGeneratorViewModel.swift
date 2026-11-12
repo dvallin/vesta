@@ -100,7 +100,7 @@ import SwiftUI
         }
         do {
             try modelContext.save()
-            _ = syncService?.pushLocalChanges()
+            Task { await syncService?.pushLocalChanges() }
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .success)
         } catch {
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .error)

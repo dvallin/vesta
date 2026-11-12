@@ -29,58 +29,26 @@ class UserEntityProcessor: BaseEntityProcessor, EntityProcessor {
                 // For new users, we need just the UID - the rest will be updated
                 user = User(uid: uid)
                 modelContext.insert(user)
+                // Built from a remote document, not from a local edit: nothing to push back.
+                user.markAsCreatedFromRemote(revision: SyncConflictResolution.revision(of: data))
                 self.logger.debug("Created new User with UID: \(uid)")
             }
 
-            // Update properties and members
-            user.update(from: data)
-
-            if let ownerId = data["ownerId"] as? String {
-                if ownerId != user.owner?.uid {
-                    if ownerId == uid {
-                        user.owner = user
-                    } else if let owner = try? users.fetchUnique(withUID: ownerId) {
-                        user.owner = owner
-                    }
-                }
-            } else if user.owner != nil {
-                user.owner = nil
+            // Update properties
+            let decision = user.applyIfNewer(data)
+            if decision == .ignore {
+                self.logger.debug("Ignoring stale User document: \(uid)")
+                continue
             }
 
-            // Process friend IDs if available
-            if let friendIds = data["friendIds"] as? [String], !friendIds.isEmpty {
-                self.logger.debug("Processing \(friendIds.count) friends for user \(uid)")
+            // Owner — self-ownership (ownerId == uid) resolves naturally because
+            // the user was inserted above and is fetchable by its own UID.
+            reconcileRef(\.owner, of: user, from: data, key: "ownerId", fetch: users.fetchUnique)
 
-                // Get current friend IDs for comparison
-                let currentFriendIds = Set(user.friends.compactMap { $0.uid })
-                // Find new friend IDs that need to be added
-                let newFriendIds = Set(friendIds).subtracting(currentFriendIds)
+            reconcileMany(\.friends, of: user, from: data, key: "friendIds", fetchMany: users.fetchMany)
 
-                if !newFriendIds.isEmpty {
-                    self.logger.debug("Adding \(newFriendIds.count) new friends to user \(uid)")
-                    // Fetch and add new friends
-                    if let newFriends = try? users.fetchMany(withUIDs: Array(newFriendIds)) {
-                        self.logger.debug("Found \(newFriends.count) in the context")
-                        user.friends.append(contentsOf: newFriends)
-                    } else {
-                        self.logger.debug("Could not find friends in the context")
-                    }
-                }
-
-                // Remove friends that are no longer in the friend list
-                user.friends.removeAll { friend in
-                    let shouldRemove = !friendIds.contains(friend.uid)
-                    if shouldRemove {
-                        self.logger.debug("Removing friend with UID \(friend.uid) from user \(uid)")
-                    }
-                    return shouldRemove
-                }
-            } else if !user.friends.isEmpty {
-                self.logger.debug("Clearing all friends for user \(uid)")
-                user.friends.removeAll()
-            }
-
-            user.markAsSynced()
+            // The pending state is deliberately NOT cleared here. Only the push that
+            // carried a revision may acknowledge it — see `SyncConflictResolution`.
             self.logger.debug("Successfully processed User: \(uid)")
         }
     }

@@ -3,27 +3,35 @@ import SwiftUI
 
 enum FilterMode: String, CaseIterable {
     case all
-    case today
+    case todayAndOverdue
     case next3Days
     case noDueDate
-    case overdue
     case completed
 
     var displayName: String {
         switch self {
         case .all:
             return String(localized: "todos.filter-mode.all")
-        case .today:
+        case .todayAndOverdue:
             return String(localized: "todos.filter-mode.today")
         case .next3Days:
             return String(localized: "todos.filter-mode.next-three")
         case .noDueDate:
             return String(localized: "todos.filter-mode.no-due-date")
-        case .overdue:
-            return String(localized: "todos.filter-mode.overdue")
         case .completed:
             return String(localized: "todos.filter-mode.completed")
         }
+    }
+
+    /// Whether new tasks created in this mode should default to today's date.
+    var presetsTodayDueDate: Bool {
+        self == .todayAndOverdue
+    }
+
+    /// Whether the overdue banner offers the bulk reschedule action directly.
+    /// Only the default view surfaces overdue tasks in the list.
+    var showsRescheduleAction: Bool {
+        self == .todayAndOverdue
     }
 }
 
@@ -36,13 +44,18 @@ enum FilterMode: String, CaseIterable {
     var currentDay: Date = Date()
     var toastMessages: [ToastMessage] = []
 
-    var filterMode: FilterMode = .today
+    var filterMode: FilterMode = .todayAndOverdue
     var selectedPriority: Int? = nil
     var selectedCategory: TodoItemCategory? = nil
     var showNoCategory: Bool = false
     var searchText: String = ""
 
     var selectedTodoItem: TodoItem? = nil
+
+    // Individual reschedule flow state
+    var rescheduleTarget: TodoItem? = nil
+    var customRescheduleItem: TodoItem? = nil
+    var customRescheduleDate: Date = DateUtils.tomorrow()
 
     var isPresentingAddTodoItemView = false
     var isPresentingCategoryManagementView = false
@@ -72,7 +85,7 @@ enum FilterMode: String, CaseIterable {
 
     func reset() {
         currentDay = Date()
-        filterMode = .today
+        filterMode = .todayAndOverdue
         selectedPriority = nil
         selectedCategory = nil
         showNoCategory = false
@@ -90,7 +103,7 @@ enum FilterMode: String, CaseIterable {
         if saveContext() {
             NotificationManager.shared.scheduleNotification(for: item)
 
-            _ = syncService?.pushLocalChanges()
+            Task { await syncService?.pushLocalChanges() }
 
             // Streak-aware haptic feedback
             let streak = item.currentStreak
@@ -134,7 +147,7 @@ enum FilterMode: String, CaseIterable {
         if saveContext() {
             NotificationManager.shared.scheduleNotification(for: item)
 
-            _ = syncService?.pushLocalChanges()
+            Task { await syncService?.pushLocalChanges() }
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .warning)
 
             let id = UUID()
@@ -160,7 +173,7 @@ enum FilterMode: String, CaseIterable {
         if saveContext() {
             NotificationManager.shared.scheduleNotification(for: item)
 
-            _ = syncService?.pushLocalChanges()
+            Task { await syncService?.pushLocalChanges() }
             HapticFeedbackManager.shared.generateImpactFeedback(style: .medium)
         }
     }
@@ -196,18 +209,13 @@ enum FilterMode: String, CaseIterable {
 
         if saveContext() {
             NotificationManager.shared.scheduleNotification(for: item)
-            _ = syncService?.pushLocalChanges()
+            Task { await syncService?.pushLocalChanges() }
             HapticFeedbackManager.shared.generateImpactFeedback(style: .medium)
         }
     }
 
     func hasRescheduleOverdueTasks(todoItems: [TodoItem]) -> Bool {
         todoItems.contains { item in item.needsReschedule }
-    }
-
-    func showRescheduleOverdueTasks() {
-        reset()
-        filterMode = .overdue
     }
 
     func rescheduleOverdueTasks(todoItems: [TodoItem]) {
@@ -224,14 +232,77 @@ enum FilterMode: String, CaseIterable {
         }
 
         if saveContext() {
-            _ = syncService?.pushLocalChanges()
-            filterMode = .today
+            Task { await syncService?.pushLocalChanges() }
+            // Stay in a view that shows the rescheduled items: the overdue triage
+            // view would otherwise be left empty.
+            filterMode = .todayAndOverdue
 
             for item in todoItems {
                 NotificationManager.shared.scheduleNotification(for: item)
             }
 
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .success)
+        }
+    }
+
+    // MARK: - Individual Rescheduling
+
+    /// Quick-reschedules a single task to the given target date
+    /// (occurrence-level; the recurrence schedule is untouched). Offers undo
+    /// via toast, mirroring the done/skip/delete pattern.
+    func rescheduleItem(_ item: TodoItem, to targetDate: Date) {
+        guard let currentUser = auth?.currentUser else { return }
+
+        let previousDueDate = item.dueDate
+        let previousRescheduleDate = item.rescheduleDate
+
+        item.reschedule(to: targetDate, currentUser: currentUser)
+
+        if saveContext() {
+            NotificationManager.shared.scheduleNotification(for: item)
+            Task { await syncService?.pushLocalChanges() }
+            HapticFeedbackManager.shared.generateNotificationFeedback(type: .success)
+
+            let id = UUID()
+            let toastMessage = ToastMessage(
+                id: id,
+                message: String(
+                    format: NSLocalizedString(
+                        "Rescheduled to %@", comment: "Toast after rescheduling a task"),
+                    targetDate.formatted(date: .abbreviated, time: .omitted)
+                ),
+                undoAction: {
+                    self.undoReschedule(
+                        item, id: id,
+                        dueDate: previousDueDate, rescheduleDate: previousRescheduleDate)
+                }
+            )
+            toastMessages.append(toastMessage)
+        }
+    }
+
+    private func undoReschedule(
+        _ item: TodoItem, id: UUID, dueDate: Date?, rescheduleDate: Date?
+    ) {
+        guard let currentUser = auth?.currentUser else { return }
+        item.setDueDate(dueDate: dueDate, currentUser: currentUser)
+        item.setRescheduleDate(rescheduleDate: rescheduleDate, currentUser: currentUser)
+        toastMessages.removeAll { $0.id == id }
+
+        if saveContext() {
+            NotificationManager.shared.scheduleNotification(for: item)
+            Task { await syncService?.pushLocalChanges() }
+            HapticFeedbackManager.shared.generateImpactFeedback(style: .medium)
+        }
+    }
+
+    /// Hands the task over to the custom date picker sheet. The presentation
+    /// is deferred until the confirmation dialog has fully dismissed —
+    /// otherwise iOS drops the sheet.
+    func beginCustomReschedule(_ item: TodoItem) {
+        customRescheduleDate = DateUtils.tomorrow()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            self.customRescheduleItem = item
         }
     }
 
@@ -256,15 +327,14 @@ enum FilterMode: String, CaseIterable {
             switch filterMode {
             case .all:
                 return !item.isCompleted
-            case .today:
-                return !item.isCompleted && item.isToday
+            case .todayAndOverdue:
+                // Overdue items are shown alongside today's (already flagged red in
+                // the row) so the bulk-reschedule action has context.
+                return !item.isCompleted && (item.isToday || item.needsReschedule)
             case .next3Days:
                 return !item.isCompleted && item.isNext3Days
             case .noDueDate:
                 return !item.isCompleted && item.dueDate == nil
-            case .overdue:
-                // this view should not show same day, so just isOverdue does not do it.
-                return item.needsReschedule
             case .completed:
                 return item.isCompleted
             }
@@ -319,7 +389,7 @@ enum FilterMode: String, CaseIterable {
     }
 
     var hasActiveFilters: Bool {
-        filterMode != .today || selectedCategory != nil
+        filterMode != .todayAndOverdue || selectedCategory != nil
             || selectedPriority != nil || searchText != ""
             || showNoCategory
     }

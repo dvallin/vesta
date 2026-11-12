@@ -80,7 +80,7 @@ import os
         currentUser.isOnHoliday = isOnHoliday
         currentUser.holidayStartDate = holidayStartDate
 
-        currentUser.dirty = true
+        currentUser.markAsDirty()
 
         do {
             try context.save()

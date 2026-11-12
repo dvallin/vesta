@@ -80,6 +80,8 @@ class TodoItem: SyncableEntity {
 
     var deletedAt: Date? = nil
     var expireAt: Date? = nil
+    var lastDirtiedAt: Date? = nil
+    var localRevision: Int = 0
 
     @Relationship(deleteRule: .nullify)
     var owner: User?
@@ -491,6 +493,20 @@ class TodoItem: SyncableEntity {
     func setRescheduleDate(rescheduleDate: Date?, currentUser: User) {
         self.rescheduleDate = rescheduleDate
         self.markAsDirty()
+    }
+
+    /// Moves the task to a new date without touching the recurrence schedule:
+    /// occurrence-level via rescheduleDate (the schedule stays anchored on
+    /// dueDate). Tasks without a due date get scheduled directly.
+    func reschedule(to targetDate: Date, currentUser: User) {
+        if dueDate == nil {
+            setDueDate(dueDate: targetDate, currentUser: currentUser)
+        } else {
+            setRescheduleDate(
+                rescheduleDate: DateUtils.preserveTime(from: dueDate, applying: targetDate),
+                currentUser: currentUser
+            )
+        }
     }
 
     private func updateDueDate(

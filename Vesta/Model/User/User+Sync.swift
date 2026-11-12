@@ -25,6 +25,7 @@ extension User {
     func toDTO() -> [String: Any] {
         var dto: [String: Any] = [
             "entityType": "User",
+            "localRevision": localRevision,
             "uid": uid,
             "ownerId": uid,
             "isShared": isShared,

@@ -34,6 +34,8 @@ class Meal: SyncableEntity {
 
     var deletedAt: Date? = nil
     var expireAt: Date? = nil
+    var lastDirtiedAt: Date? = nil
+    var localRevision: Int = 0
 
     @Relationship(deleteRule: .nullify, inverse: \TodoItem.meal)
     var todoItem: TodoItem?

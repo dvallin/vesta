@@ -8,71 +8,51 @@ extension FirebaseAPIClient: SyncAPIClient {
     // MARK: - Public Methods
 
     /// Fetches updated entities from Firebase based on last sync time
-    /// - Parameters:
-    ///   - userId: Current user's ID
-    /// - Returns: Publisher that emits fetched entities or an error
-    func fetchUpdatedEntities(
-        userId: String
-    ) -> AnyPublisher<[String: [[String: Any]]], Error> {
+    /// - Parameter userId: Current user's ID
+    /// - Returns: Fetched entities keyed by entity type
+    func fetchUpdatedEntities(userId: String) async throws -> [String: [[String: Any]]] {
         logger.info("Starting fetch of updated entities for user: \(userId)")
 
-        return Future<[String: [[String: Any]]], Error> { [weak self] promise in
-            guard let self = self else {
-                promise(.failure(FirebaseError.unknown))
-                return
-            }
+        let lastSyncTimestamp = self.getLastSyncTimestamp(for: userId)
+        self.logger.debug("Using last sync time: \(lastSyncTimestamp.dateValue().description)")
 
-            let lastSyncTimestamp = self.getLastSyncTimestamp(for: userId)
-            self.logger.debug("Using last sync time: \(lastSyncTimestamp.dateValue().description)")
+        let pull = try await fetchEntitiesForUserAndFriends(
+            userId: userId,
+            lastSyncTimestamp: lastSyncTimestamp)
 
-            // Get all entities including shared ones from friends
-            self.fetchEntitiesForUserAndFriends(
-                userId: userId,
-                lastSyncTimestamp: lastSyncTimestamp,
-                completion: { result in
-                    switch result {
-                    case .success(let entities):
-                        self.updateLastSyncTime(for: userId, with: entities)
-                        promise(.success(entities))
-                    case .failure(let error):
-                        promise(.failure(error))
-                    }
-                }
-            )
-        }.eraseToAnyPublisher()
+        self.updateLastSyncTime(for: userId, with: pull)
+        return pull.changes
     }
 
     /// Synchronizes local entities to Firebase
     /// - Parameter dtos: Array of entity dictionaries to sync
-    /// - Returns: Publisher that emits void on success or error on failure
-    func syncEntities(dtos: [[String: Any]]) -> AnyPublisher<Void, Error> {
+    func syncEntities(dtos: [[String: Any]]) async throws {
         logger.info("Starting synchronization of \(dtos.count) entities to Firebase")
 
-        return Future<Void, Error> { promise in
-            let batches = self.prepareBatches(from: dtos)
+        let batches = self.prepareBatches(from: dtos)
 
-            if batches.batches.isEmpty {
-                self.logger.notice("No valid entities to synchronize")
-                promise(.success(()))
-                return
-            }
+        if batches.batches.isEmpty {
+            self.logger.notice("No valid entities to synchronize")
+            return
+        }
 
-            self.logger.info(
-                "Prepared \(batches.batches.count) batches with total \(batches.validCount) operations (\(batches.skippedCount) entities skipped)"
-            )
+        self.logger.info(
+            "Prepared \(batches.batches.count) batches with total \(batches.validCount) operations (\(batches.skippedCount) entities skipped)"
+        )
 
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             self.executeBatches(batches.batches, index: 0) { error in
                 if let error = error {
                     self.logger.error(
                         "Batch execution failed: \(error.localizedDescription, privacy: .public)")
-                    promise(.failure(error))
+                    continuation.resume(throwing: error)
                 } else {
                     self.logger.notice(
                         "Successfully synchronized \(batches.validCount) entities to Firebase")
-                    promise(.success(()))
+                    continuation.resume()
                 }
             }
-        }.eraseToAnyPublisher()
+        }
     }
 
     // MARK: - Private Methods - Entity Fetching
@@ -82,400 +62,318 @@ extension FirebaseAPIClient: SyncAPIClient {
         return UserDefaults.standard.timestampOrEpoch(forKey: lastSyncKey)
     }
 
+    /// Reads our own user document, then every scope that hangs off it.
+    ///
+    /// The friend graph lives on our own user document, so it has to be read
+    /// *before* the friend scopes can be enumerated. Awaiting it here is what
+    /// guarantees shared entities are fetched at all on a cold start.
     private func fetchEntitiesForUserAndFriends(
         userId: String,
-        lastSyncTimestamp: Timestamp,
-        completion: @escaping (Result<[String: [[String: Any]]], Error>) -> Void
-    ) {
+        lastSyncTimestamp: Timestamp
+    ) async -> SyncPullResult {
         logger.info("Starting fetch of updated entities for user: \(userId)")
 
-        let group = DispatchGroup()
-        var allResults: [String: [[String: Any]]] = [:]
-        var fetchError: Error?
-        var friendIds: [String] = []
+        let ownDocument = await readOwnUserDocument(userId: userId)
 
-        // Create thread synchronization objects
-        let resultsQueue = DispatchQueue(
-            label: "com.app.Vesta.resultsQueue", attributes: .concurrent)
-        let errorQueue = DispatchQueue(label: "com.app.Vesta.errorQueue")
+        var scopeResults: [SyncScopeResult] = []
+        let friendIds = ownDocument.friendIds
 
-        // Helper function to safely update the results dictionary
-        let updateResults = { (entityType: String, entities: [[String: Any]]) in
-            resultsQueue.sync(flags: .barrier) {
-                if allResults[entityType] == nil {
-                    allResults[entityType] = []
-                }
-                allResults[entityType]?.append(contentsOf: entities)
-            }
-        }
-
-        // First, fetch the user document to get friend IDs
-        group.enter()
-        let userDocRef = db.collection("users").document(userId)
-        self.logger.debug("Executing query: users/\(userId) document read")
-        userDocRef.getDocument { [weak self] (document, error) in
-            guard let self = self else {
-                // Create an atomic operation by updating using the notify queue
-                DispatchQueue.global().async {
-                    fetchError = FirebaseError.unknown
-                    group.leave()
-                }
-                return
-            }
-
-            if let error = error {
-                self.logger.error(
-                    "Error fetching user document: \(error.localizedDescription, privacy: .public)")
-                // Don't fail the entire operation for this - just log and continue
-                group.leave()
-                return
-            }
-
-            if let document = document, document.exists {
-                let rawData = document.data() ?? [:]
-                // Convert Firestore types to Swift native types
-                let data = self.desanitizeDTO(rawData)
-                var localFriendIds: [String] = []
-
-                // Always add user document regardless of last modified timestamp
-                // This ensures we always have the latest user data
-                var userData = data
-                userData["uid"] = document.documentID
-                userData["entityType"] = "User"
-                userData["ownerId"] = document.documentID  // Ensure ownerId is set
-
-                // Add to User results using the thread-safe update function
-                updateResults("User", [userData])
-
-                self.logger.debug("Added current user document to results: \(document.documentID)")
-
-                // Store the user's friend IDs for later use
-                if let friends = data["friendIds"] as? [String] {
-                    localFriendIds = friends
-                    self.logger.debug("User has \(friends.count) friends")
-
-                    // Store friend IDs for processing
-                    DispatchQueue.global().async {
-                        friendIds = localFriendIds
+        await withTaskGroup(of: SyncScopeResult.self) { group in
+            for friendId in friendIds {
+                group.addTask { [weak self] in
+                    guard let self else {
+                        return SyncScopeResult(
+                            scope: .friendUserDocument(friendId: friendId),
+                            changes: [:], highWaterMark: nil, failure: FirebaseError.unknown)
                     }
+                    return await self.readFriendUserDocument(friendId: friendId)
+                }
+                group.addTask { [weak self] in
+                    guard let self else {
+                        return SyncScopeResult(
+                            scope: .friendSharedEntities(friendId: friendId),
+                            changes: [:], highWaterMark: nil, failure: FirebaseError.unknown)
+                    }
+                    return await self.readSharedEntitiesFromFriend(
+                        friendId: friendId, lastSyncTimestamp: lastSyncTimestamp)
                 }
             }
 
-            group.leave()
+            group.addTask { [weak self] in
+                guard let self else {
+                    return SyncScopeResult(
+                        scope: .ownEntities(userId: userId),
+                        changes: [:], highWaterMark: nil, failure: FirebaseError.unknown)
+                }
+                return await self.readOwnEntities(
+                    userId: userId, lastSyncTimestamp: lastSyncTimestamp)
+            }
+
+            for await result in group {
+                scopeResults.append(result)
+            }
         }
 
-        // Wait for user fetch to complete before proceeding
-        group.notify(queue: .global(qos: .userInitiated)) { [weak self] in
-            guard let self = self else {
-                completion(.failure(FirebaseError.unknown))
-                return
-            }
+        scopeResults.append(ownDocument.scopeResult)
 
-            let mainGroup = DispatchGroup()
+        let pull = SyncPullResult(scopeResults: scopeResults)
+        if !pull.isComplete {
+            let scopes = pull.failedScopes.map(\.debugDescription).joined(separator: ", ")
+            self.logger.error(
+                "Pull incomplete; scopes [\(scopes)] did not cover their window. The sync watermark will not advance, so the entities behind them are re-requested on the next pull.")
+        }
+        return pull
+    }
 
-            // Fetch friend user documents first
-            for friendId in friendIds {
-                mainGroup.enter()
-                self.fetchFriendUserDocument(
-                    friendId: friendId,
-                    lastSyncTimestamp: lastSyncTimestamp,
-                    updateResults: updateResults,
-                    errorQueue: errorQueue,
-                    errorRef: fetchError,
-                    group: mainGroup
-                )
-            }
+    /// Our own user document, which carries the friend graph and is always applied
+    /// regardless of the watermark.
+    private func readOwnUserDocument(userId: String) async -> OwnUserDocument {
+        let reference = db.collection("users").document(userId)
+        self.logger.debug("Executing query: users/\(userId) document read")
 
-            // Fetch user's own entities
-            mainGroup.enter()
-            self.fetchEntitiesForUser(
-                userId: userId,
-                lastSyncTimestamp: lastSyncTimestamp,
-                resultQueue: resultsQueue,
-                updateResults: updateResults,
-                errorQueue: errorQueue,
-                errorRef: fetchError,
-                group: mainGroup
-            )
+        do {
+            let snapshot = try await reference.getDocument()
+            let data = desanitizeDTO(snapshot.data() ?? [:])
+            let friendIds = (data["friendIds"] as? [String]) ?? []
+            self.logger.debug("User has \(friendIds.count) friends")
 
-            // Fetch shared entities from each friend
-            for friendId in friendIds {
-                mainGroup.enter()
-                self.fetchSharedEntitiesFromFriend(
-                    friendId: friendId,
-                    lastSyncTimestamp: lastSyncTimestamp,
-                    updateResults: updateResults,
-                    errorQueue: errorQueue,
-                    errorRef: fetchError,
-                    group: mainGroup
-                )
-            }
-
-            // When all fetches complete, process results
-            mainGroup.notify(queue: .main) {
-                if let error = fetchError {
-                    completion(.failure(error))
-                    return
-                }
-
-                let totalFetched = allResults.values.flatMap { $0 }.count
-                self.logger.info(
-                    "Successfully fetched \(totalFetched) updated entities (including shared)")
-                completion(.success(allResults))
-            }
+            return OwnUserDocument(
+                scopeResult: SyncScopeResult(
+                    scope: .ownUserDocument(userId: userId),
+                    changes: self.userChanges(from: snapshot),
+                    highWaterMark: self.highWaterMark(of: snapshot)),
+                friendIds: friendIds)
+        } catch {
+            self.logger.error(
+                "Error fetching user document: \(error.localizedDescription, privacy: .public)")
+            // A user document we cannot read means we do not know the friend graph,
+            // so every friend scope is unknowable. Reporting this scope as failed pins
+            // the watermark and retries the whole graph next pull, instead of silently
+            // concluding that we have no friends.
+            return OwnUserDocument(
+                scopeResult: SyncScopeResult(
+                    scope: .ownUserDocument(userId: userId),
+                    changes: [:], highWaterMark: nil, failure: error),
+                friendIds: [])
         }
     }
 
-    private func fetchEntitiesForUser(
+    /// Our own user document plus the friend graph needed to enumerate the other scopes.
+    private struct OwnUserDocument {
+        var scopeResult: SyncScopeResult
+        var friendIds: [String]
+    }
+
+    /// Normalises a user document into the shape the processors expect.
+    private func userChanges(from snapshot: DocumentSnapshot) -> [String: [[String: Any]]] {
+        guard snapshot.exists else { return [:] }
+
+        var data = desanitizeDTO(snapshot.data() ?? [:])
+        data["uid"] = snapshot.documentID
+        data["entityType"] = "User"
+        data["ownerId"] = snapshot.documentID
+        return ["User": [data]]
+    }
+
+    /// Splits a snapshot's document changes into updates and removals.
+    ///
+    /// Removals used to be skipped with a comment saying they were "handled elsewhere".
+    /// They were not. Firestore reports `.removed` both when a document is deleted and when
+    /// it stops matching a query, so a friend unsharing an entity — which flips `isShared`
+    /// and therefore drops the document out of a `whereField("isShared", isEqualTo: true)`
+    /// query — arrives here as a removal and was silently discarded. The local copy then
+    /// stayed on the device forever with no error anywhere.
+    ///
+    /// The entity type of a removal is recovered from the entity types seen in earlier
+    /// snapshots, because a removed document's payload is not part of the change.
+    ///
+    /// - Parameters:
+    ///   - changes: the snapshot's document changes.
+    ///   - scope: the scope the snapshot came from, recorded on removals for diagnostics.
+    ///   - requireShared: filter updates to shared entities (the friend queries).
+    /// - Returns: entity updates keyed by entity type, and the removals.
+    private func partition(
+        _ changes: [DocumentChange],
+        listenerKey: String,
+        scope: SyncScope? = nil,
+        requireShared: Bool = false
+    ) -> (updates: [String: [[String: Any]]], removals: [SyncRemoval]) {
+        var rememberedTypes = knownEntityTypesByListener[listenerKey] ?? [:]
+        var updates: [String: [[String: Any]]] = [:]
+        var removals: [SyncRemoval] = []
+        for change in changes {
+            let documentID = change.document.documentID
+
+            switch change.type {
+            case .removed:
+                // A removed document carries no payload, so the type has to come from what
+                // was last seen.
+                guard let entityType = rememberedTypes[documentID]
+                    ?? (change.document.data()["entityType"] as? String)
+                else {
+                    logger.warning(
+                        "Ignoring removal of document with unknown entityType: \\(documentID)")
+                    continue
+                }
+                rememberedTypes.removeValue(forKey: documentID)
+                removals.append(SyncRemoval(entityType: entityType, uid: documentID, scope: scope))
+
+            case .added, .modified:
+                var data = change.document.data()
+                data["uid"] = documentID
+                data = desanitizeDTO(data)
+
+                if requireShared {
+                    guard let isShared = data["isShared"] as? Bool, isShared else { continue }
+                }
+
+                guard let entityType = data["entityType"] as? String else {
+                    logger.warning("Entity missing entityType field: \\(documentID)")
+                    continue
+                }
+
+                rememberedTypes[documentID] = entityType
+                updates[entityType, default: []].append(data)
+            }
+        }
+
+        knownEntityTypesByListener[listenerKey] = rememberedTypes
+        return (updates, removals)
+    }
+
+    /// The newest `lastModified` among `documents`, i.e. a scope's high-water mark.
+    /// See `SyncPullResult` for why the cursor is built from these rather than from a
+    /// single maximum across all scopes.
+    private func highWaterMark(of documents: [QueryDocumentSnapshot]) -> Date? {
+        newestLastModified(in: documents.map { $0.data() })
+    }
+
+    private func highWaterMark(of document: DocumentSnapshot) -> Date? {
+        newestLastModified(in: [document.data() ?? [:]])
+    }
+
+    private func newestLastModified(in payloads: [[String: Any]]) -> Date? {
+        payloads.compactMap { $0["lastModified"] as? Date }.max()
+    }
+
+    /// Groups query documents by their `entityType` discriminator.
+    private func groupDocuments(_ documents: [QueryDocumentSnapshot]) -> [String: [[String: Any]]] {
+        var grouped: [String: [[String: Any]]] = [:]
+
+        for document in documents {
+            var data = document.data()
+            data["uid"] = document.documentID
+            data = desanitizeDTO(data)
+
+            guard let entityType = data["entityType"] as? String else {
+                self.logger.warning("Entity missing entityType field: \(document.documentID)")
+                continue
+            }
+            grouped[entityType, default: []].append(data)
+        }
+
+        return grouped
+    }
+
+    private func readOwnEntities(
         userId: String,
-        lastSyncTimestamp: Timestamp,
-        resultQueue: DispatchQueue,
-        updateResults: @escaping (String, [[String: Any]]) -> Void,
-        errorQueue: DispatchQueue,
-        errorRef: Error?,
-        group: DispatchGroup
-    ) {
-        // Get reference to user's entities collection
+        lastSyncTimestamp: Timestamp
+    ) async -> SyncScopeResult {
+        let scope: SyncScope = .ownEntities(userId: userId)
         let entitiesCollection = db.collection("users").document(userId).collection("entities")
 
-        // Fetch all entities from the user's entities collection
         self.logger.debug(
             "Executing query: users/\(userId)/entities where lastModified > \(lastSyncTimestamp.dateValue())"
         )
-        entitiesCollection
-            .whereField("lastModified", isGreaterThan: lastSyncTimestamp)
-            .getDocuments { [weak self] (snapshot, error) in
-                guard let self = self else {
-                    errorQueue.sync {
-                        _ = errorRef != nil ? errorRef : FirebaseError.unknown
-                    }
-                    group.leave()
-                    return
-                }
 
-                if let error = error {
-                    self.logger.error(
-                        "Error fetching entities: \(error.localizedDescription, privacy: .public)"
-                    )
-                    errorQueue.sync {
-                        _ = errorRef != nil ? errorRef : error
-                    }
-                    group.leave()
-                    return
-                }
-
-                guard let documents = snapshot?.documents else {
-                    group.leave()
-                    return
-                }
-
-                // Use a local collection to gather results
-                var localResults = [String: [[String: Any]]]()
-
-                // Process documents and organize by entity type
-                for document in documents {
-                    var data = document.data()
-                    data["uid"] = document.documentID
-
-                    // Convert Firestore types to Swift native types
-                    data = self.desanitizeDTO(data)
-
-                    // Group entities by entity type
-                    guard let entityType = data["entityType"] as? String else {
-                        self.logger.warning(
-                            "Entity missing entityType field: \(document.documentID)")
-                        continue
-                    }
-
-                    // Initialize array for this entity type if it doesn't exist
-                    if localResults[entityType] == nil {
-                        localResults[entityType] = []
-                    }
-
-                    // Add to appropriate array
-                    localResults[entityType]?.append(data)
-                }
-
-                // Update results using the provided closure
-                for (entityType, entities) in localResults {
-                    updateResults(entityType, entities)
-                }
-
-                self.logger.debug(
-                    "Fetched \(documents.count) entities from collection for user \(userId) - Query read count: ~\(documents.count)"
-                )
-                group.leave()
-            }
-    }
-
-    /// Fetches the friend's user document if it has been modified since last sync
-    private func fetchFriendUserDocument(
-        friendId: String,
-        lastSyncTimestamp: Timestamp,
-        updateResults: @escaping (String, [[String: Any]]) -> Void,
-        errorQueue: DispatchQueue,
-        errorRef: Error?,
-        group: DispatchGroup
-    ) {
-        // Get reference to friend's user document
-        let friendDocRef = db.collection("users").document(friendId)
-
-        // Fetch the friend's user document
-        friendDocRef.getDocument { [weak self] (document, error) in
-            guard let self = self else {
-                errorQueue.sync {
-                    _ = errorRef != nil ? errorRef : FirebaseError.unknown
-                }
-                group.leave()
-                return
-            }
-
-            if let error = error {
-                self.logger.error(
-                    "Error fetching friend user document \(friendId): \(error.localizedDescription, privacy: .public)"
-                )
-                // Don't fail the entire operation for this - just log and continue
-                group.leave()
-                return
-            }
-
-            guard let document = document, document.exists else {
-                group.leave()
-                return
-            }
-
-            let rawData = document.data() ?? [:]
-            // Convert Firestore types to Swift native types
-            let data = self.desanitizeDTO(rawData)
-
-            // Add entityType and other required fields for consistency
-            var userData = data
-            userData["uid"] = document.documentID
-            userData["entityType"] = "User"
-            userData["ownerId"] = document.documentID
-
-            // Update results using the provided closure
-            updateResults("User", [userData])
-
-            self.logger.debug("Added friend user document to results: \(document.documentID)")
-
-            group.leave()
+        do {
+            let snapshot = try await entitiesCollection
+                .whereField("lastModified", isGreaterThan: lastSyncTimestamp)
+                .getDocuments(source: .default)
+            self.logger.debug("Fetched \(snapshot.documents.count) entities for user \(userId)")
+            return SyncScopeResult(
+                scope: scope,
+                changes: groupDocuments(snapshot.documents),
+                highWaterMark: self.highWaterMark(of: snapshot.documents))
+        } catch {
+            self.logger.error(
+                "Error fetching entities: \(error.localizedDescription, privacy: .public)")
+            return SyncScopeResult(scope: scope, changes: [:], highWaterMark: nil, failure: error)
         }
     }
 
-    private func fetchSharedEntitiesFromFriend(
+    /// Fetches a friend's user document, which is needed to resolve ownership.
+    private func readFriendUserDocument(friendId: String) async -> SyncScopeResult {
+        let scope: SyncScope = .friendUserDocument(friendId: friendId)
+        let reference = db.collection("users").document(friendId)
+
+        do {
+            let snapshot = try await reference.getDocument()
+            return SyncScopeResult(
+                scope: scope,
+                changes: userChanges(from: snapshot),
+                highWaterMark: self.highWaterMark(of: snapshot))
+        } catch {
+            self.logger.error(
+                "Error fetching friend user document \(friendId): \(error.localizedDescription, privacy: .public)")
+            return SyncScopeResult(scope: scope, changes: [:], highWaterMark: nil, failure: error)
+        }
+    }
+
+    private func readSharedEntitiesFromFriend(
         friendId: String,
-        lastSyncTimestamp: Timestamp,
-        updateResults: @escaping (String, [[String: Any]]) -> Void,
-        errorQueue: DispatchQueue,
-        errorRef: Error?,
-        group: DispatchGroup
-    ) {
-        // Fetch only shared entities from the friend's collection
+        lastSyncTimestamp: Timestamp
+    ) async -> SyncScopeResult {
+        let scope: SyncScope = .friendSharedEntities(friendId: friendId)
         let friendEntitiesCollection = db.collection("users").document(friendId).collection(
             "entities")
+
         self.logger.debug(
             "Executing query: users/\(friendId)/entities where isShared = true AND lastModified > \(lastSyncTimestamp.dateValue())"
         )
-        friendEntitiesCollection
-            .whereField("isShared", isEqualTo: true)
-            .whereField("lastModified", isGreaterThan: lastSyncTimestamp)
-            .getDocuments { [weak self] (snapshot, error) in
-                guard let self = self else {
-                    errorQueue.sync {
-                        _ = errorRef != nil ? errorRef : FirebaseError.unknown
-                    }
-                    group.leave()
-                    return
-                }
 
-                if let error = error {
-                    self.logger.error(
-                        "Error fetching shared entities from friend \(friendId): \(error.localizedDescription, privacy: .public)"
-                    )
-                    // Don't fail the entire operation for this - just log and continue
-                    group.leave()
-                    return
-                }
-
-                guard let documents = snapshot?.documents else {
-                    group.leave()
-                    return
-                }
-
-                // Use a local collection to gather results
-                var localResults = [String: [[String: Any]]]()
-
-                // Process documents and organize by entity type
-                for document in documents {
-                    var data = document.data()
-                    data["uid"] = document.documentID
-
-                    // Convert Firestore types to Swift native types
-                    data = self.desanitizeDTO(data)
-
-                    // Group entities by entity type
-                    guard let entityType = data["entityType"] as? String else {
-                        self.logger.warning(
-                            "Entity missing entityType field: \(document.documentID)")
-                        continue
-                    }
-
-                    // Initialize array for this entity type if it doesn't exist
-                    if localResults[entityType] == nil {
-                        localResults[entityType] = []
-                    }
-
-                    // Add to appropriate array
-                    localResults[entityType]?.append(data)
-                }
-
-                // Update results using the provided closure
-                for (entityType, entities) in localResults {
-                    updateResults(entityType, entities)
-                }
-
-                self.logger.debug(
-                    "Fetched \(documents.count) shared entities from friend \(friendId) - Query read count: ~\(documents.count)"
-                )
-                group.leave()
-            }
+        do {
+            let snapshot = try await friendEntitiesCollection
+                .whereField("isShared", isEqualTo: true)
+                .whereField("lastModified", isGreaterThan: lastSyncTimestamp)
+                .getDocuments(source: .default)
+            self.logger.debug(
+                "Fetched \(snapshot.documents.count) shared entities from friend \(friendId)")
+            return SyncScopeResult(
+                scope: scope,
+                changes: groupDocuments(snapshot.documents),
+                highWaterMark: self.highWaterMark(of: snapshot.documents))
+        } catch {
+            self.logger.error(
+                "Error fetching shared entities from friend \(friendId): \(error.localizedDescription, privacy: .public)"
+            )
+            return SyncScopeResult(scope: scope, changes: [:], highWaterMark: nil, failure: error)
+        }
     }
 
-    private func updateLastSyncTime(for userId: String, with entities: [String: [[String: Any]]]) {
-        var latestTimestamp: Timestamp?
+    /// Advances the watermark only when every scope covered its window.
+    ///
+    /// The cursor comes from the server read time of the reads that succeeded, not
+    /// from the `lastModified` values in the payload. Advancing to the newest
+    /// payload timestamp skips entities: our own user document is always included in
+    /// the results regardless of the watermark, and an invite handshake bumps its
+    /// `lastModified`, which would drag the watermark past entities that had not
+    /// arrived yet.
+    private func updateLastSyncTime(for userId: String, with pull: SyncPullResult) {
+        let lastSyncKey = "lastSync_\(userId)"
+        let current = UserDefaults.standard.timestampOrEpoch(forKey: lastSyncKey)
 
-        // Find the latest modified timestamp
-        for entityDocs in entities.values {
-            for doc in entityDocs {
-                if let date = doc["lastModified"] as? Date {
-                    // Convert Date to Timestamp for comparison
-                    let timestamp = Timestamp(date: date)
-                    if latestTimestamp == nil || timestamp > latestTimestamp! {
-                        latestTimestamp = timestamp
-                    }
-                }
-            }
+        guard let safeCursor = pull.safeCursor(after: current.dateValue()),
+            safeCursor > current.dateValue()
+        else {
+            logger.debug(
+                "Not advancing the sync watermark: either the pull did not cover every scope, or no scope observed anything newer than the current watermark")
+            return
         }
 
-        // Update last sync time if we found a newer timestamp
-        if let latestTimestamp = latestTimestamp {
-            let lastSyncKey = "lastSync_\(userId)"
-
-            // Get the current stored timestamp
-            let currentTimestamp = UserDefaults.standard.timestampOrEpoch(forKey: lastSyncKey)
-
-            if latestTimestamp > currentTimestamp {
-                UserDefaults.standard.setTimestamp(latestTimestamp, forKey: lastSyncKey)
-                logger.debug(
-                    "Updated last sync time to: \(latestTimestamp.dateValue().description), seconds: \(latestTimestamp.seconds), nanoseconds: \(latestTimestamp.nanoseconds)"
-                )
-            } else {
-                logger.debug(
-                    "Not updating sync time as current timestamp (\(currentTimestamp.dateValue().description)) is >= latest entity timestamp (\(latestTimestamp.dateValue().description))"
-                )
-            }
-        }
+        UserDefaults.standard.setTimestamp(Timestamp(date: safeCursor), forKey: lastSyncKey)
+        logger.debug(
+            "Advanced the sync watermark to the earliest high-water mark across the \(pull.scopeResults.count) scopes of this pull")
     }
 
     // MARK: - Private Methods - Entity Syncing
@@ -502,6 +400,16 @@ extension FirebaseAPIClient: SyncAPIClient {
                 skippedOperations += 1
                 logger.warning(
                     "Skipping entity at index \(index): missing required fields (entityType, uid, or ownerId), dto: \(dto, privacy: .private)"
+                )
+                continue
+            }
+
+            // Non-user entities are stored under users/{ownerId}/entities — an
+            // empty ownerId would form an invalid document path.
+            guard entityType == "User" || !ownerId.isEmpty else {
+                skippedOperations += 1
+                logger.warning(
+                    "Skipping \(entityType) at index \(index): empty ownerId, uid=\(uid, privacy: .private)"
                 )
                 continue
             }
@@ -644,7 +552,8 @@ extension FirebaseAPIClient: SyncAPIClient {
     /// - Returns: A cancellable object that, when cancelled, will unsubscribe from updates
     func subscribeToEntityUpdates(
         for userId: String,
-        onUpdate: @escaping (_ entityData: [String: [[String: Any]]]) -> Void
+        onUpdate: @escaping (_ entityData: [String: [[String: Any]]]) -> Void,
+        onRemoval: @escaping (_ removals: [SyncRemoval]) -> Void
     ) -> AnyCancellable {
         logger.info("Setting up real-time subscription for user: \(userId)")
 
@@ -697,7 +606,7 @@ extension FirebaseAPIClient: SyncAPIClient {
             // If it has, we need to update our subscriptions to friend entities and documents
             if let friendIds = userData["friendIds"] as? [String] {
                 self.updateFriendSubscriptions(
-                    userId: userId, friendIds: friendIds, onUpdate: onUpdate)
+                    userId: userId, friendIds: friendIds, onUpdate: onUpdate, onRemoval: onRemoval)
             }
         }
 
@@ -711,14 +620,13 @@ extension FirebaseAPIClient: SyncAPIClient {
         // Remove any existing entities listener
         listeners[entitiesListenerKey]?.remove()
 
-        // Maintain a reference to the last snapshot processed to avoid redundant processing
-        var lastProcessedSnapshotTime: Timestamp?
-
-        // Set up a new real-time listener for the entities collection
-        let lastSyncTimestamp = getLastSyncTimestamp(for: userId)
+        // No `lastModified` filter here. The watermark was captured once at subscribe time and
+            // never refreshed, so the filter contributed nothing after setup and actively
+            // hid data: an entity shared today whose `lastModified` predates the captured
+            // watermark never matched the query, so it was never delivered at all. The
+            // revision gate in `SyncConflictResolution` makes re-delivery harmless.
         let entitiesListener =
             entitiesCollection
-            .whereField("lastModified", isGreaterThan: lastSyncTimestamp)
             .addSnapshotListener { [weak self] (snapshot, error) in
                 guard let self = self else { return }
 
@@ -736,58 +644,20 @@ extension FirebaseAPIClient: SyncAPIClient {
                     return
                 }
 
-                // Check if this is a redundant update
-                let snapshotTime = Timestamp(date: Date())
-                if let lastTime = lastProcessedSnapshotTime,
-                    snapshotTime.seconds == lastTime.seconds
-                        && snapshotTime.nanoseconds == lastTime.nanoseconds
-                {
-                    return
-                }
+                let (entityUpdates, removals) = self.partition(
+                    snapshot.documentChanges, listenerKey: entitiesListenerKey,
+                    scope: .ownEntities(userId: userId))
 
-                lastProcessedSnapshotTime = snapshotTime
-
-                // Group changed documents by entity type
-                var entityUpdates: [String: [[String: Any]]] = [:]
-
-                for document in snapshot.documentChanges {
-                    // Skip deleted documents - they are handled elsewhere
-                    if document.type == .removed {
-                        continue
-                    }
-
-                    var data = document.document.data()
-                    data["uid"] = document.document.documentID
-
-                    // Convert Firestore types to Swift native types
-                    data = self.desanitizeDTO(data)
-
-                    // Group by entity type
-                    guard let entityType = data["entityType"] as? String else {
-                        self.logger.warning(
-                            "Entity missing entityType field: \(document.document.documentID)")
-                        continue
-                    }
-
-                    // Initialize array for this entity type if it doesn't exist
-                    if entityUpdates[entityType] == nil {
-                        entityUpdates[entityType] = []
-                    }
-
-                    // Add to the appropriate array
-                    entityUpdates[entityType]?.append(data)
-                }
-
-                // Only emit update if there are changes
                 if !entityUpdates.isEmpty {
                     self.logger.debug(
                         "Emitting real-time update with \(entityUpdates.values.map { $0.count }.reduce(0, +)) entities"
                     )
+                    DispatchQueue.main.async { onUpdate(entityUpdates) }
+                }
 
-                    // Use the main thread for the callback to ensure UI updates work correctly
-                    DispatchQueue.main.async {
-                        onUpdate(entityUpdates)
-                    }
+                if !removals.isEmpty {
+                    self.logger.debug("Emitting \(removals.count) removals from our own entities")
+                    DispatchQueue.main.async { onRemoval(removals) }
                 }
             }
 
@@ -803,15 +673,15 @@ extension FirebaseAPIClient: SyncAPIClient {
             if let friendIds = data["friendIds"] as? [String] {
                 // Set up listeners for friend entities
                 self.logger.info(
-                    "Setting up entity subscriptions for user \(userId) with \(friendIds.count) friends. lastSyncTimestamp: \(lastSyncTimestamp.dateValue())"
+                    "Setting up entity subscriptions for user \(userId) with \(friendIds.count) friends"
                 )
                 self.setupFriendEntityListeners(
-                    userId: userId, friendIds: friendIds, lastSyncTimestamp: lastSyncTimestamp,
-                    onUpdate: onUpdate)
+                    userId: userId, friendIds: friendIds,
+                    onUpdate: onUpdate, onRemoval: onRemoval)
 
                 // Set up listeners for friend user documents
                 self.setupFriendUserDocumentListeners(
-                    userId: userId, friendIds: friendIds, onUpdate: onUpdate)
+                    userId: userId, friendIds: friendIds, onUpdate: onUpdate, onRemoval: onRemoval)
             }
         }
 
@@ -843,10 +713,11 @@ extension FirebaseAPIClient: SyncAPIClient {
     private func setupFriendUserDocumentListeners(
         userId: String,
         friendIds: [String],
-        onUpdate: @escaping (_ entityData: [String: [[String: Any]]]) -> Void
+        onUpdate: @escaping (_ entityData: [String: [[String: Any]]]) -> Void,
+        onRemoval: @escaping (_ removals: [SyncRemoval]) -> Void
     ) {
         for friendId in friendIds {
-            setupFriendUserDocumentListener(userId: userId, friendId: friendId, onUpdate: onUpdate)
+            setupFriendUserDocumentListener(userId: userId, friendId: friendId, onUpdate: onUpdate, onRemoval: onRemoval)
         }
     }
 
@@ -854,7 +725,8 @@ extension FirebaseAPIClient: SyncAPIClient {
     private func setupFriendUserDocumentListener(
         userId: String,
         friendId: String,
-        onUpdate: @escaping (_ entityData: [String: [[String: Any]]]) -> Void
+        onUpdate: @escaping (_ entityData: [String: [[String: Any]]]) -> Void,
+        onRemoval: @escaping (_ removals: [SyncRemoval]) -> Void
     ) {
         let listenerKey = "friend_document_\(userId)_\(friendId)"
 
@@ -912,13 +784,13 @@ extension FirebaseAPIClient: SyncAPIClient {
     private func setupFriendEntityListeners(
         userId: String,
         friendIds: [String],
-        lastSyncTimestamp: Timestamp,
-        onUpdate: @escaping (_ entityData: [String: [[String: Any]]]) -> Void
+        onUpdate: @escaping (_ entityData: [String: [[String: Any]]]) -> Void,
+        onRemoval: @escaping (_ removals: [SyncRemoval]) -> Void
     ) {
         for friendId in friendIds {
             setupFriendEntityListener(
-                userId: userId, friendId: friendId, lastSyncTimestamp: lastSyncTimestamp,
-                onUpdate: onUpdate)
+                userId: userId, friendId: friendId,
+                onUpdate: onUpdate, onRemoval: onRemoval)
         }
     }
 
@@ -926,8 +798,8 @@ extension FirebaseAPIClient: SyncAPIClient {
     private func setupFriendEntityListener(
         userId: String,
         friendId: String,
-        lastSyncTimestamp: Timestamp,
-        onUpdate: @escaping (_ entityData: [String: [[String: Any]]]) -> Void
+        onUpdate: @escaping (_ entityData: [String: [[String: Any]]]) -> Void,
+        onRemoval: @escaping (_ removals: [SyncRemoval]) -> Void
     ) {
         let listenerKey = "friend_entities_\(userId)_\(friendId)"
 
@@ -938,20 +810,16 @@ extension FirebaseAPIClient: SyncAPIClient {
         let friendEntitiesCollection = db.collection("users").document(friendId).collection(
             "entities")
 
-        // Maintain a reference to the last snapshot processed to avoid redundant processing
-        var lastProcessedSnapshotTime: Timestamp?
-
         // Set up a new real-time listener for the friend's shared entities
         let listener =
-            friendEntitiesCollection
-            .whereField("isShared", isEqualTo: true)
-            .whereField("lastModified", isGreaterThan: lastSyncTimestamp)
-            .addSnapshotListener { [weak self] (snapshot, error) in
+friendEntitiesCollection
+                .whereField("isShared", isEqualTo: true)
+                .addSnapshotListener { [weak self] (snapshot, error) in
                 guard let self = self else { return }
 
                 // Log every time this subscription triggers a read
                 self.logger.info(
-                    "Entity subscription read for friend \(friendId) (user: \(userId)) triggered. lastSyncTimestamp: \(lastSyncTimestamp.dateValue())"
+                    "Entity subscription read for friend \(friendId) (user: \(userId)) triggered"
                 )
 
                 if let error = error {
@@ -968,63 +836,26 @@ extension FirebaseAPIClient: SyncAPIClient {
                     return
                 }
 
-                // Check if this is a redundant update
-                let snapshotTime = Timestamp(date: Date())
-                if let lastTime = lastProcessedSnapshotTime,
-                    snapshotTime.seconds == lastTime.seconds
-                        && snapshotTime.nanoseconds == lastTime.nanoseconds
-                {
-                    return
-                }
+                // No `lastModified` filter here either — same reason as the own-entities listener.
+                // The `isShared` filter is what makes a removal meaningful: a document
+                // that leaves this result set was deleted or unshared by the friend, and
+                // both mean we must stop showing it.
+                let (entityUpdates, removals) = self.partition(
+                    snapshot.documentChanges,
+                    listenerKey: listenerKey,
+                    scope: .friendSharedEntities(friendId: friendId),
+                    requireShared: true)
 
-                lastProcessedSnapshotTime = snapshotTime
-
-                // Group changed documents by entity type
-                var entityUpdates: [String: [[String: Any]]] = [:]
-
-                for document in snapshot.documentChanges {
-                    // Skip deleted documents - they are handled elsewhere
-                    if document.type == .removed {
-                        continue
-                    }
-
-                    var data = document.document.data()
-                    data["uid"] = document.document.documentID
-
-                    // Convert Firestore types to Swift native types
-                    data = self.desanitizeDTO(data)
-
-                    // Only include shared entities
-                    guard let isShared = data["isShared"] as? Bool, isShared else {
-                        continue
-                    }
-
-                    // Group by entity type
-                    guard let entityType = data["entityType"] as? String else {
-                        self.logger.warning(
-                            "Entity missing entityType field: \(document.document.documentID)")
-                        continue
-                    }
-
-                    // Initialize array for this entity type if it doesn't exist
-                    if entityUpdates[entityType] == nil {
-                        entityUpdates[entityType] = []
-                    }
-
-                    // Add to the appropriate array
-                    entityUpdates[entityType]?.append(data)
-                }
-
-                // Only emit update if there are changes
                 if !entityUpdates.isEmpty {
                     self.logger.debug(
                         "Emitting real-time update with \(entityUpdates.values.map { $0.count }.reduce(0, +)) shared entities from friend \(friendId)"
                     )
+                    DispatchQueue.main.async { onUpdate(entityUpdates) }
+                }
 
-                    // Use the main thread for the callback to ensure UI updates work correctly
-                    DispatchQueue.main.async {
-                        onUpdate(entityUpdates)
-                    }
+                if !removals.isEmpty {
+                    self.logger.debug("Emitting \(removals.count) removals for friend \(friendId)")
+                    DispatchQueue.main.async { onRemoval(removals) }
                 }
             }
 
@@ -1036,7 +867,8 @@ extension FirebaseAPIClient: SyncAPIClient {
     private func updateFriendSubscriptions(
         userId: String,
         friendIds: [String],
-        onUpdate: @escaping (_ entityData: [String: [[String: Any]]]) -> Void
+        onUpdate: @escaping (_ entityData: [String: [[String: Any]]]) -> Void,
+        onRemoval: @escaping (_ removals: [SyncRemoval]) -> Void
     ) {
         // Get current friend entity and document listeners
         var currentFriendEntityIds = Set<String>()
@@ -1081,23 +913,22 @@ extension FirebaseAPIClient: SyncAPIClient {
         }
 
         // Add listeners for new friends
-        let lastSyncTimestamp = getLastSyncTimestamp(for: userId)
         for friendId in newFriendIds {
             // Add entity listener if needed
             if !currentFriendEntityIds.contains(friendId) {
                 logger.info(
-                    "Adding entity subscription for friend \(friendId) (user: \(userId)). lastSyncTimestamp: \(lastSyncTimestamp.dateValue())"
+                    "Adding entity subscription for friend \(friendId) (user: \(userId))"
                 )
                 setupFriendEntityListener(
-                    userId: userId, friendId: friendId, lastSyncTimestamp: lastSyncTimestamp,
-                    onUpdate: onUpdate)
+                    userId: userId, friendId: friendId,
+                    onUpdate: onUpdate, onRemoval: onRemoval)
                 logger.debug("Added entity listener for new friend: \(friendId)")
             }
 
             // Add document listener if needed
             if !currentFriendDocumentIds.contains(friendId) {
                 setupFriendUserDocumentListener(
-                    userId: userId, friendId: friendId, onUpdate: onUpdate)
+                    userId: userId, friendId: friendId, onUpdate: onUpdate, onRemoval: onRemoval)
                 logger.debug("Added document listener for new friend: \(friendId)")
             }
         }

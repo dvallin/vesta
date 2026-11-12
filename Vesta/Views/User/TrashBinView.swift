@@ -505,9 +505,19 @@ struct CustomCleanupSheet: View {
         let todoItems = TodoItemService(modelContext: context)
         let recipes = RecipeService(modelContext: context)
         let shoppingItems = ShoppingListItemService(modelContext: context)
+        let entityProcessors = EntityProcessorCoordinator(
+            modelContext: context,
+            users: users,
+            todoItems: todoItems,
+            todoItemCategories: todoItemCategories,
+            meals: meals,
+            recipes: recipes,
+            shoppingItems: shoppingItems,
+            logger: Logger(subsystem: "com.app.Vesta", category: "Synchronization")
+        )
         let syncService = SyncService(
-            auth: auth, users: users, todoItemCategories: todoItemCategories,
-            meals: meals, todoItems: todoItems, recipes: recipes, shoppingItems: shoppingItems,
+            auth: auth,
+            entityProcessors: entityProcessors,
             modelContext: context
         )
         let cleanupService = CleanupService(

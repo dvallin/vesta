@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import SwiftData
 
 /// Owns the ModelContainer and every service built on top of it.
@@ -78,9 +79,20 @@ final class AppServices {
             shoppingItemService: shoppingItems
         )
 
+        let entityProcessors = EntityProcessorCoordinator(
+            modelContext: modelContext,
+            users: users,
+            todoItems: todoItems,
+            todoItemCategories: todoItemCategories,
+            meals: meals,
+            recipes: recipes,
+            shoppingItems: shoppingItems,
+            logger: Logger(subsystem: "com.app.Vesta", category: "Synchronization")
+        )
+
         let syncService = SyncService(
-            auth: auth, users: users, todoItemCategories: todoItemCategories,
-            meals: meals, todoItems: todoItems, recipes: recipes, shoppingItems: shoppingItems,
+            auth: auth,
+            entityProcessors: entityProcessors,
             modelContext: modelContext)
 
         let cleanupService = CleanupService(

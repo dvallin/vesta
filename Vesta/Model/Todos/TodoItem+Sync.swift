@@ -6,6 +6,7 @@ extension TodoItem {
     func toDTO() -> [String: Any] {
         var dto: [String: Any] = [
             "entityType": "TodoItem",
+            "localRevision": localRevision,
             "uid": uid,
             "ownerId": owner?.uid ?? "",
             "isShared": isShared,

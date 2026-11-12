@@ -429,10 +429,10 @@ class UserEntityProcessorTests: XCTestCase {
             fetchedUser?.owner === fetchedUser, "Owner should be the same object as the user")
     }
 
-    func testRemoveOwnership() async throws {
+    func testAbsentOwnerIdPreservesOwnership() async throws {
         // Create a user with an owner
-        let ownerUser = User(uid: "owner-to-remove")
-        let userWithOwner = User(uid: "user-with-owner-to-remove")
+        let ownerUser = User(uid: "owner-to-keep")
+        let userWithOwner = User(uid: "user-with-owner-to-keep")
         context.insert(ownerUser)
         context.insert(userWithOwner)
         userWithOwner.owner = ownerUser
@@ -441,11 +441,11 @@ class UserEntityProcessorTests: XCTestCase {
         // Verify initial ownership
         XCTAssertNotNil(userWithOwner.owner)
 
-        // Create updated data with no owner
+        // Create updated data with no ownerId key (absent keys PRESERVE local
+        // values — see SyncableEntity conventions)
         let updatedData: [String: Any] = [
-            "uid": "user-with-owner-to-remove",
-            "displayName": "No Longer Owned",
-            // No ownerId provided
+            "uid": "user-with-owner-to-keep",
+            "displayName": "Still Owned",
             "createdAt": Date(),
             "lastSignInAt": Date(),
             "isEmailVerified": false,
@@ -454,9 +454,39 @@ class UserEntityProcessorTests: XCTestCase {
         // Process the update
         try await processor.process(entities: [updatedData])
 
-        // Verify the owner relationship is removed
-        let fetchedUser = try userService.fetchUnique(withUID: "user-with-owner-to-remove")
+        // Verify the owner relationship is preserved
+        let fetchedUser = try userService.fetchUnique(withUID: "user-with-owner-to-keep")
         XCTAssertNotNil(fetchedUser)
-        XCTAssertNil(fetchedUser?.owner, "User should no longer have an owner")
+        XCTAssertEqual(fetchedUser?.owner?.uid, "owner-to-keep")
+    }
+
+    func testAbsentFriendIdsPreservesFriends() async throws {
+        // Create a user with friends
+        let existingUser = User(uid: "user-with-friends-to-keep")
+        let friend = User(uid: "friend-to-keep")
+
+        context.insert(existingUser)
+        context.insert(friend)
+
+        existingUser.friends = [friend]
+        try context.save()
+
+        // Create updated data without the friendIds key (partial doc)
+        let updatedData: [String: Any] = [
+            "uid": "user-with-friends-to-keep",
+            "displayName": "Renamed",
+            "createdAt": Date(),
+            "lastSignInAt": Date(),
+            "isEmailVerified": false,
+        ]
+
+        // Process the update
+        try await processor.process(entities: [updatedData])
+
+        // Verify friends are preserved
+        let fetchedUser = try userService.fetchUnique(withUID: "user-with-friends-to-keep")
+        XCTAssertNotNil(fetchedUser)
+        XCTAssertEqual(fetchedUser?.displayName, "Renamed")
+        XCTAssertEqual(fetchedUser?.friends.map { $0.uid }, ["friend-to-keep"])
     }
 }
