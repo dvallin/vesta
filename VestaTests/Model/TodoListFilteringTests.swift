@@ -162,4 +162,64 @@ final class TodoListFilteringTests: XCTestCase {
         let overdue = makeItem(title: "overdue", dueDate: days(-1))
         XCTAssertTrue(viewModel.hasRescheduleOverdueTasks(todoItems: [today, overdue]))
     }
+
+    // MARK: - Day rollover (currentDay)
+
+    /// On a warm resume the views are not re-created, so date-dependent
+    /// membership must be re-evaluated through the observable `currentDay`:
+    /// bumping it (on foreground/active or at midnight) re-renders every view
+    /// that filters via `filterItems`. The reference day moves the
+    /// `todayAndOverdue` membership forward — a task due "tomorrow" must
+    /// surface as overdue once the current day has passed it.
+    func testTodayAndOverdueFilterFollowsCurrentDay() {
+        let overdue = makeItem(title: "overdue", dueDate: days(-1))
+        let dueTomorrow = makeItem(title: "due tomorrow", dueDate: days(1))
+        // Timed tasks stay wall-clock: the reference day must not pull a
+        // future deadline into the list while the session is still running.
+        let timedIn3Days = makeItem(
+            title: "timed in 3 days", dueDate: Date().addingTimeInterval(3 * 86400),
+            ignoreTimeComponent: false)
+        let inFourDays = makeItem(title: "in four days", dueDate: days(4))
+
+        // Simulate the app waking up two days later without a cold launch.
+        viewModel.currentDay = days(2)
+        viewModel.filterMode = .todayAndOverdue
+
+        let result = titles(
+            viewModel.filterItems(todoItems: [overdue, dueTomorrow, timedIn3Days, inFourDays]))
+
+        XCTAssertEqual(
+            result, ["overdue", "due tomorrow"],
+            "a task due tomorrow must surface as overdue when the current day is two days later")
+    }
+
+    func testNext3DaysFilterFollowsCurrentDay() {
+        let dueTomorrow = makeItem(title: "due tomorrow", dueDate: days(1))
+        let inFourDays = makeItem(title: "in four days", dueDate: days(4))
+
+        viewModel.currentDay = days(2)
+        viewModel.filterMode = .next3Days
+
+        let result = titles(viewModel.filterItems(todoItems: [dueTomorrow, inFourDays]))
+
+        // Relative to the current day (+2d): "due tomorrow" (+1d) is in the
+        // past; "in four days" (+4d) is the day after tomorrow.
+        XCTAssertEqual(
+            result, ["in four days"],
+            "the next-3-days window must move with the current day")
+    }
+
+    func testRescheduleOverdueBannerFollowsCurrentDay() {
+        viewModel.currentDay = days(2)
+
+        let dueTomorrow = makeItem(title: "due tomorrow", dueDate: days(1))
+        XCTAssertTrue(
+            viewModel.hasRescheduleOverdueTasks(todoItems: [dueTomorrow]),
+            "a task whose due day has passed relative to the current day must trigger the banner")
+
+        let dueOnCurrentDay = makeItem(title: "due on current day", dueDate: days(2))
+        XCTAssertFalse(
+            viewModel.hasRescheduleOverdueTasks(todoItems: [dueOnCurrentDay]),
+            "a task due on the current day must not trigger the banner")
+    }
 }

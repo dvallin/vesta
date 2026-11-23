@@ -41,6 +41,15 @@ enum FilterMode: String, CaseIterable {
     private var auth: UserAuthService?
     private var syncService: SyncService?
 
+    /// The reference "now" for all date-dependent list logic (today / overdue
+    /// / next-3-days membership, row overdue color, reschedule banner).
+    ///
+    /// It is observable and read by `filterItems` / `hasRescheduleOverdueTasks`
+    /// (and by the rows via `item.isOverdue(referenceDate:)`), so bumping it
+    /// re-renders those views. That is what keeps the list correct after a
+    /// warm resume or a midnight rollover: SwiftUI cannot observe `Date()`,
+    /// so without this bump the views keep showing the stale evaluation from
+    /// before the app was backgrounded.
     var currentDay: Date = Date()
     var toastMessages: [ToastMessage] = []
 
@@ -92,6 +101,9 @@ enum FilterMode: String, CaseIterable {
         searchText = ""
     }
 
+    /// Re-anchors the reference day (see `currentDay`). Call when the app
+    /// becomes active and on significant time changes (midnight); bumping
+    /// this observable property is what invalidates the date-dependent views.
     func updateCurrentDay() {
         currentDay = Date()
     }
@@ -215,7 +227,9 @@ enum FilterMode: String, CaseIterable {
     }
 
     func hasRescheduleOverdueTasks(todoItems: [TodoItem]) -> Bool {
-        todoItems.contains { item in item.needsReschedule }
+        // Evaluated against the observable `currentDay` so the banner updates
+        // together with the list when the day rolls over.
+        todoItems.contains { item in item.needsReschedule(referenceDate: currentDay) }
     }
 
     func rescheduleOverdueTasks(todoItems: [TodoItem]) {
@@ -330,9 +344,16 @@ enum FilterMode: String, CaseIterable {
             case .todayAndOverdue:
                 // Overdue items are shown alongside today's (already flagged red in
                 // the row) so the bulk-reschedule action has context.
-                return !item.isCompleted && (item.isToday || item.needsReschedule)
+                //
+                // Membership is evaluated against the observable `currentDay`:
+                // reading it here makes every view that calls `filterItems`
+                // observe it, so bumping it (foreground/active, midnight)
+                // re-renders the list with correct overdue/today membership.
+                return !item.isCompleted
+                    && (item.isToday(referenceDate: currentDay)
+                        || item.needsReschedule(referenceDate: currentDay))
             case .next3Days:
-                return !item.isCompleted && item.isNext3Days
+                return !item.isCompleted && item.isNext3Days(referenceDate: currentDay)
             case .noDueDate:
                 return !item.isCompleted && item.dueDate == nil
             case .completed:

@@ -164,8 +164,17 @@ class TodoItem: SyncableEntity {
     }
 
     var isToday: Bool {
+        self.isToday(referenceDate: Date())
+    }
+
+    /// `isToday` evaluated against an explicit reference day instead of "now".
+    ///
+    /// The reference date is only used for day-granularity comparisons. The
+    /// view model passes its observable `currentDay` so that views re-render
+    /// when the day rolls over (see `TodoListViewModel.currentDay`).
+    func isToday(referenceDate: Date) -> Bool {
         guard let dueDate = rescheduleDate ?? dueDate else { return false }
-        return Calendar.current.isDateInToday(dueDate)
+        return Calendar.current.isDate(dueDate, inSameDayAs: referenceDate)
     }
 
     var isCurrentWeek: Bool {
@@ -174,33 +183,44 @@ class TodoItem: SyncableEntity {
     }
 
     var isNext3Days: Bool {
+        self.isNext3Days(referenceDate: Date())
+    }
+
+    /// `isNext3Days` evaluated against an explicit reference day (see
+    /// `isToday(referenceDate:)`).
+    func isNext3Days(referenceDate: Date) -> Bool {
         guard let dueDate = rescheduleDate ?? dueDate else { return false }
-        let today = Calendar.current.startOfDay(for: Date())
+        let referenceDay = Calendar.current.startOfDay(for: referenceDate)
         let dueDateDay = Calendar.current.startOfDay(for: dueDate)
-
-        if Calendar.current.isDateInToday(dueDate) {
-            return true
-        }
-
-        guard let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: today),
-            let dayAfterTomorrow = Calendar.current.date(byAdding: .day, value: 2, to: today)
+        guard
+            let dayOffset = Calendar.current.dateComponents(
+                [.day], from: referenceDay, to: dueDateDay
+            ).day
         else {
             return false
         }
-
-        let tomorrowDay = Calendar.current.startOfDay(for: tomorrow)
-        let dayAfterTomorrowDay = Calendar.current.startOfDay(for: dayAfterTomorrow)
-
-        return dueDateDay == tomorrowDay || dueDateDay == dayAfterTomorrowDay
+        return (0...2).contains(dayOffset)
     }
 
     var isOverdue: Bool {
+        self.isOverdue(referenceDate: Date())
+    }
+
+    /// `isOverdue` evaluated against an explicit reference day.
+    ///
+    /// All-day items compare calendar days against the reference day, while
+    /// items with a time component stay wall-clock (`Date()`) so that a cached
+    /// reference day can never hide a deadline that just passed mid-session.
+    func isOverdue(referenceDate: Date) -> Bool {
         if self.isFrozen {
             return false
         }
 
         if ignoreTimeComponent {
-            return !self.isCompleted && self.isInThePast && !self.isToday
+            guard let dueDate = rescheduleDate ?? dueDate else { return false }
+            let dueDay = Calendar.current.startOfDay(for: dueDate)
+            let referenceDay = Calendar.current.startOfDay(for: referenceDate)
+            return !self.isCompleted && dueDay < referenceDay
         } else {
             return !self.isCompleted && self.isInThePast
         }
@@ -212,7 +232,14 @@ class TodoItem: SyncableEntity {
     }
 
     var needsReschedule: Bool {
-        return self.isOverdue && !self.isToday
+        self.needsReschedule(referenceDate: Date())
+    }
+
+    /// `needsReschedule` evaluated against an explicit reference day (see
+    /// `isToday(referenceDate:)`).
+    func needsReschedule(referenceDate: Date) -> Bool {
+        self.isOverdue(referenceDate: referenceDate)
+            && !self.isToday(referenceDate: referenceDate)
     }
 
     var lastCompletionDate: Date? {

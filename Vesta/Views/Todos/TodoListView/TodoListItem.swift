@@ -47,7 +47,12 @@ struct TodoListItem: View {
                             dueDate.formattedForDisplay(includeTime: !item.ignoreTimeComponent)
                         )
                         .font(.subheadline)
-                        .foregroundColor(item.isOverdue ? .red : .secondary)
+                        // Evaluated against the observable `currentDay`: reading
+                        // it here makes the row re-render on day rollover / warm
+                        // resume, so the overdue red state is never stale.
+                        .foregroundColor(
+                            item.isOverdue(referenceDate: viewModel.currentDay)
+                                ? .red : .secondary)
                     } else {
                         Text(
                             NSLocalizedString(
