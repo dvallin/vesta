@@ -4,7 +4,7 @@ import XCTest
 @testable import Vesta
 
 /// Tests for the strict, unified streak definition:
-/// on-time rule (whole-day vs. timed), consecutive counting, gap detection and skip neutrality.
+/// on-time rule (whole-day vs. timed), consecutive counting, gap detection and break-on-skip.
 final class TodoItemStreakTests: XCTestCase {
     var container: ModelContainer!
     var context: ModelContext!
@@ -151,16 +151,20 @@ final class TodoItemStreakTests: XCTestCase {
         XCTAssertEqual(item.bestStreak, 2, "Best streak keeps the run before the gap")
     }
 
-    func testCurrentStreakSkipsAreNeutral() throws {
+    func testCurrentStreakBreaksOnSkippedOccurrence() throws {
         let item = makeDailyFixedItem()
         addEvent(to: item, type: .completed, completedAt: noon(-3), previousDueDate: day(-3))
         addEvent(to: item, type: .skipped, completedAt: noon(-2), previousDueDate: day(-2))
         addEvent(to: item, type: .completed, completedAt: noon(-1), previousDueDate: day(-1))
 
+        // The skip at day -2 broke the run, so only the completion after the
+        // skip counts towards the current streak.
         XCTAssertEqual(
-            item.currentStreak, 2,
-            "Skipped occurrences should neither increment nor break the streak")
-        XCTAssertEqual(item.bestStreak, 2)
+            item.currentStreak, 1,
+            "A skipped occurrence must break the streak")
+        XCTAssertEqual(
+            item.bestStreak, 1,
+            "The completion before and after the skip are separate runs")
     }
 
     func testCurrentStreakIsZeroWhenCurrentOccurrenceMissed() throws {

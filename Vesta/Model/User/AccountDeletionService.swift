@@ -98,33 +98,15 @@ final class AccountDeletionService {
 
         // 3. Local wipe
         logger.info("Deleting local data")
-        try wipeLocalData()
+        try LocalDataReset.wipeInMemoryStore(
+            modelContext: modelContext,
+            defaults: defaults,
+            notificationCenter: notificationCenter,
+            clearAPIKey: true
+        )
 
         // 4. Delete the Auth account itself (implicit sign-out)
         try await authProvider.deleteCurrentUser()
         logger.info("Account deleted")
-    }
-
-    /// Removes every locally stored piece of user data while the app keeps
-    /// running on the same ModelContainer (unlike `LocalDataReset`, which
-    /// deletes the store file underneath a rebuilt service graph).
-    private func wipeLocalData() throws {
-        try deleteAll(TodoItem.self)
-        try deleteAll(Meal.self)
-        try deleteAll(Recipe.self)
-        try deleteAll(ShoppingListItem.self)
-        try deleteAll(TodoItemCategory.self)
-        try deleteAll(User.self)
-        try modelContext.save()
-
-        APIKeyManager.deleteAPIKey()
-        notificationCenter.removeAllPendingNotificationRequests()
-        LocalDataReset.resetSyncTimestamps(defaults: defaults)
-    }
-
-    private func deleteAll<T: PersistentModel>(_ type: T.Type) throws {
-        for object in try modelContext.fetch(FetchDescriptor<T>()) {
-            modelContext.delete(object)
-        }
     }
 }

@@ -36,18 +36,25 @@ service cloud.firestore {
       return resource.data.get(field, []).removeAll(request.resource.data.get(field, []));
     }
 
-    // Non-owners may only ADD themselves, and only when the same write consumes a
-    // matching sent invite addressed to them (acceptInvite on the sender's doc).
+    // Non-owners may only ADD themselves when the same write consumes a matching
+    // sent invite addressed to them (acceptInvite on the sender's doc), OR REMOVE
+    // only themselves when unfriending (removeFriend on the former friend's doc).
     function validFriendIdsChange(userId) {
       let added = addedItems('friendIds');
+      let removed = removedItems('friendIds');
       let removedInvites = removedItems('sentInvites');
-      return removedItems('friendIds').size() == 0
+      let validAdd = removed.size() == 0
         && (added.size() == 0
             || (added.size() == 1
                 && added[0] == request.auth.uid
                 && removedInvites.size() == 1
                 && removedInvites[0].senderUid == userId
                 && removedInvites[0].recipientUid == request.auth.uid));
+      let validRemoveSelf = added.size() == 0
+        && removed.size() == 1
+        && removed[0] == request.auth.uid
+        && removedInvites.size() == 0;
+      return validAdd || validRemoveSelf;
     }
 
     // Non-owners may only REMOVE invites addressed to them (accept/decline on the sender's doc).

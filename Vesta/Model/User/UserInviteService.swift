@@ -160,4 +160,71 @@ class UserInviteService: ObservableObject {
             }
             .store(in: &cancellables)
     }
+
+    /// Removes a friend relationship and cleans up any locally cached entities owned by that friend
+    /// - Parameters:
+    ///   - friend: The friend User entity to remove
+    ///   - currentUser: The signed-in user initiating the removal
+    ///   - completion: Completion handler called after the operation
+    func removeFriend(friend: User, currentUser: User, completion: @escaping (Bool) -> Void) {
+        isLoading = true
+        errorMessage = nil
+        let friendUid = friend.uid
+
+        apiClient.removeFriend(currentUserUid: currentUser.uid, friendUid: friendUid)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] completionStatus in
+                guard let self = self else { return }
+                self.isLoading = false
+
+                switch completionStatus {
+                case .finished:
+                    break
+                case .failure(let error):
+                    self.logger.error("Failed to remove friend: \(error.localizedDescription)")
+                    self.errorMessage = NSLocalizedString(
+                        "Failed to remove friend", comment: "Remove friend error")
+                    DispatchQueue.main.async {
+                        completion(false)
+                    }
+                }
+            } receiveValue: { [weak self] _ in
+                guard let self = self else { return }
+                self.logger.info("Successfully removed friend: \(friendUid)")
+
+                DispatchQueue.main.async {
+                    currentUser.friends.removeAll { $0.uid == friendUid }
+                    self.deleteLocalEntitiesOwnedBy(friendUid: friendUid)
+
+                    do {
+                        try self.modelContext.save()
+                        completion(true)
+                    } catch {
+                        self.logger.error(
+                            "Failed to save local changes after removing friend: \(error.localizedDescription)"
+                        )
+                        completion(false)
+                    }
+                }
+            }
+            .store(in: &cancellables)
+    }
+
+    /// Deletes locally cached shared entities owned by a former friend so they no longer appear in lists.
+    private func deleteLocalEntitiesOwnedBy(friendUid: String) {
+        if let todos = try? TodoItemService(modelContext: modelContext).fetchByOwnerId(friendUid) {
+            for item in todos { modelContext.delete(item) }
+        }
+        if let meals = try? MealService(modelContext: modelContext).fetchByOwnerId(friendUid) {
+            for meal in meals { modelContext.delete(meal) }
+        }
+        if let recipes = try? RecipeService(modelContext: modelContext).fetchByOwnerId(friendUid) {
+            for recipe in recipes { modelContext.delete(recipe) }
+        }
+        if let shoppingItems = try? ShoppingListItemService(modelContext: modelContext)
+            .fetchByOwnerId(friendUid)
+        {
+            for item in shoppingItems { modelContext.delete(item) }
+        }
+    }
 }

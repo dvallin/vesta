@@ -1,9 +1,11 @@
 import Foundation
+import SwiftData
 import UserNotifications
 
 /// Deletes the local SwiftData store and resets sync state so that the next sync
 /// performs a full fetch from the server. Used by the recovery flow when the
-/// local database cannot be opened (e.g. corruption or a failed migration).
+/// local database cannot be opened (e.g. corruption or a failed migration), and
+/// by sign-out / account-deletion flows to scrub local data between accounts.
 enum LocalDataReset {
     /// Prefix of the UserDefaults keys holding per-user sync timestamps
     /// (see `getLastSyncTimestamp(for:)` in FirebaseAPIClient+SyncAPI).
@@ -18,7 +20,40 @@ enum LocalDataReset {
         }
     }
 
-    /// Deletes the local store and resets local sync state.
+    /// Wipes every locally stored piece of user data in-place while the app keeps
+    /// running on the same `ModelContainer` (used on sign-out and account deletion).
+    @MainActor
+    static func wipeInMemoryStore(
+        modelContext: ModelContext,
+        defaults: UserDefaults = .standard,
+        notificationCenter: UNUserNotificationCenter = .current(),
+        clearAPIKey: Bool = false
+    ) throws {
+        try deleteAll(TodoItem.self, in: modelContext)
+        try deleteAll(Meal.self, in: modelContext)
+        try deleteAll(Recipe.self, in: modelContext)
+        try deleteAll(ShoppingListItem.self, in: modelContext)
+        try deleteAll(TodoItemCategory.self, in: modelContext)
+        try deleteAll(Invite.self, in: modelContext)
+        try deleteAll(User.self, in: modelContext)
+        try modelContext.save()
+
+        if clearAPIKey {
+            APIKeyManager.deleteAPIKey()
+        }
+        notificationCenter.removeAllPendingNotificationRequests()
+        resetSyncTimestamps(defaults: defaults)
+    }
+
+    private static func deleteAll<T: PersistentModel>(
+        _ type: T.Type, in modelContext: ModelContext
+    ) throws {
+        for object in try modelContext.fetch(FetchDescriptor<T>()) {
+            modelContext.delete(object)
+        }
+    }
+
+    /// Deletes the local store files on disk and resets local sync state.
     ///
     /// - Parameters:
     ///   - storeURL: location of the SwiftData store (defaults to the default store)

@@ -405,6 +405,45 @@ final class FirestoreRulesTests: XCTestCase {
         }
     }
 
+    func testFriendCanRemoveSelfFromOtherUsersFriendIds() async throws {
+        let bob = try await createAccount()
+        try signOut()
+        let alice = try await createAccount()
+        try await createOwnUserDocument(uid: alice.uid, extraFields: ["friendIds": [bob.uid]])
+        try signOut()
+
+        // Bob unfriends Alice: removes himself from Alice's friendIds
+        _ = try await signIn(email: bob.email)
+        try await db.collection("users").document(alice.uid).updateData([
+            "friendIds": FieldValue.arrayRemove([bob.uid]),
+            "lastModified": FieldValue.serverTimestamp(),
+        ])
+
+        try signOut()
+        _ = try await signIn(email: alice.email)
+        let doc = try await db.collection("users").document(alice.uid).getDocument()
+        let friendIds = doc.data()?["friendIds"] as? [String] ?? []
+        XCTAssertTrue(friendIds.isEmpty)
+    }
+
+    func testNonOwnerCannotRemoveThirdPartyFromFriendIds() async throws {
+        let bob = try await createAccount()
+        try signOut()
+        let alice = try await createAccount()
+        try await createOwnUserDocument(
+            uid: alice.uid, extraFields: ["friendIds": [bob.uid, "carol-uid"]])
+        try signOut()
+
+        // Bob tries to remove Carol from Alice's friendIds — must be denied
+        _ = try await signIn(email: bob.email)
+        await assertDenied {
+            try await self.db.collection("users").document(alice.uid).updateData([
+                "friendIds": FieldValue.arrayRemove(["carol-uid"]),
+                "lastModified": FieldValue.serverTimestamp(),
+            ])
+        }
+    }
+
     // MARK: - userDirectory
 
     func testDirectoryIsQueryableByAnyAuthenticatedUser() async throws {

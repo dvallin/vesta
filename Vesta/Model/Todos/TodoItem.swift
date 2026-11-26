@@ -291,61 +291,64 @@ class TodoItem: SyncableEntity {
     }
 
     /// Counts consecutive on-time completions, walking back from the newest event
-    /// until the first miss. A miss is a late completion or a gap (an occurrence that
-    /// passed without any event). Skipped occurrences are neutral: they neither
-    /// increment nor break the streak.
+    /// until the first miss. A miss is a late completion, a skipped occurrence
+    /// (which breaks the streak) or a gap (an occurrence that passed without any
+    /// event).
     var currentStreak: Int {
         let sortedEvents = events.sorted { $0.completedAt < $1.completedAt }
         guard !sortedEvents.isEmpty else { return 0 }
 
-        var streak = 0
-        var newerEvent: TodoEvent? = nil
-        for event in sortedEvents.reversed() {
-            if event.eventType == .completed {
-                guard wasCompletedOnTime(event) else { break }
-                if let newer = newerEvent, hasMissedOccurrence(between: event, and: newer) {
-                    break
-                }
-                streak += 1
-            }
-            newerEvent = event
-        }
+        let measured = measureStreaks(in: sortedEvents)
 
         // If currently past the deadline, streak is broken
         if streakMissed {
             return 0
         }
 
-        return streak
+        return measured.current
     }
 
     var bestStreak: Int {
         let sortedEvents = events.sorted { $0.completedAt < $1.completedAt }
         guard !sortedEvents.isEmpty else { return 0 }
 
-        var current = 0
+        let measured = measureStreaks(in: sortedEvents)
+        return max(measured.best, currentStreak)
+    }
+
+    /// Measures the current run of on-time completions (and the best run so
+    /// far) from the sorted events.
+    ///
+    /// Breaks occur on late completions, on missed occurrences, or on skipped
+    /// occurrences; an on-time completion after such a break (or after a skip)
+    /// starts a new run.
+    private func measureStreaks(in sortedEvents: [TodoEvent]) -> (best: Int, current: Int) {
         var best = 0
+        var currentRun = 0
         var previousEvent: TodoEvent? = nil
         for event in sortedEvents {
             if event.eventType == .completed {
                 let onTime = wasCompletedOnTime(event)
                 let gap =
                     previousEvent.map { hasMissedOccurrence(between: $0, and: event) } ?? false
-                if onTime && !gap {
-                    current += 1
+                // An on-time completion directly after a skip starts a new run —
+                // the skip already broke the previous one.
+                let afterSkip = previousEvent.map { $0.eventType == .skipped } ?? false
+                if onTime && !gap && !afterSkip {
+                    currentRun += 1
                 } else if onTime {
-                    // A gap ends the previous run; this completion starts a new one
-                    current = 1
+                    // A gap or a preceding skip ends the previous run; this
+                    // completion starts a new one.
+                    currentRun = 1
                 } else {
                     // A late completion breaks the streak without counting
-                    current = 0
+                    currentRun = 0
                 }
-                best = max(best, current)
+                best = max(best, currentRun)
             }
-            // Skipped occurrences are neutral and keep the chain intact
             previousEvent = event
         }
-        return max(best, currentStreak)
+        return (best, currentRun)
     }
 
     /// Whether an occurrence passed without any event between two consecutive events.

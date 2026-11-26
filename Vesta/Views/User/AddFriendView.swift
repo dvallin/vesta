@@ -244,10 +244,10 @@ struct UserSearchResultRow: View {
             return
         }
 
-        guard let inviteService = inviteService else {
+        // Prevent sending an invite to oneself
+        if user.uid == currentUser.uid {
             errorMessage = NSLocalizedString(
-                "Invite service not available", comment: "Service error")
-            logger.error("Invite service not configured")
+                "You cannot send a friend invite to yourself", comment: "Self invite error")
             return
         }
 
@@ -258,10 +258,25 @@ struct UserSearchResultRow: View {
             return
         }
 
-        // Check if invite already sent
-        if currentUser.sentInvites.contains(where: { $0.uid.contains(user.uid) }) {
+        // Check if invite already sent to this recipient
+        if currentUser.sentInvites.contains(where: { $0.recipientUid == user.uid }) {
             errorMessage = NSLocalizedString(
                 "You've already sent an invite to this user", comment: "Invite already sent error")
+            return
+        }
+
+        // Check if invite already received from this sender
+        if currentUser.receivedInvites.contains(where: { $0.senderUid == user.uid }) {
+            errorMessage = NSLocalizedString(
+                "This user has already sent you an invite. Check your Invites to accept it.",
+                comment: "Invite already received error")
+            return
+        }
+
+        guard let inviteService = inviteService else {
+            errorMessage = NSLocalizedString(
+                "Invite service not available", comment: "Service error")
+            logger.error("Invite service not configured")
             return
         }
 

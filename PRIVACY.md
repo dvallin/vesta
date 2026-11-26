@@ -1,21 +1,16 @@
 # Privacy Policy for Vesta
 
-**Last updated:** 2026-09-29
-
-<!-- TODO before publishing: insert the responsible party (name, address) and a
-     contact email below, then host this document at a public URL and enter that
-     URL in App Store Connect (App Privacy → Privacy Policy). -->
+**Last updated:** 2026-11-26
 
 ## 1. Responsible Party & Contact
 
 The party responsible for data processing in the Vesta app ("the App") is:
 
-> **[Your name / company]**
-> **[Address]**
-> **[Contact email]**
+> **Maximilian Stribeck**
+> **Email:** max@stribeck.de
 
 If you have questions about this policy or want to exercise your data-protection
-rights, contact us at the address above.
+rights, contact us at the email address above.
 
 ## 2. Data We Collect
 
