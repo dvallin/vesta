@@ -161,6 +161,8 @@ final class DTOSymmetryTests: XCTestCase {
         source.isOnHoliday = true
         source.holidayStartDate = Date().addingTimeInterval(-86400)
         source.isShared = true
+        source.shareMeals = true
+        source.shareShoppingItems = true
         let invite = Invite(
             uid: "inv-1", createdAt: Date(), senderUid: "sender-1", recipientUid: source.uid,
             senderEmail: "sender@example.com", recipientEmail: source.email)
@@ -181,6 +183,8 @@ final class DTOSymmetryTests: XCTestCase {
         XCTAssertEqual(target.isOnHoliday, source.isOnHoliday)
         XCTAssertEqual(target.holidayStartDate, source.holidayStartDate)
         XCTAssertEqual(target.isShared, source.isShared)
+        XCTAssertEqual(target.shareMeals, true)
+        XCTAssertEqual(target.shareShoppingItems, true)
         XCTAssertEqual(target.receivedInvites.count, 1)
         XCTAssertEqual(target.receivedInvites.first?.uid, "inv-1")
         XCTAssertEqual(target.receivedInvites.first?.senderEmail, "sender@example.com")

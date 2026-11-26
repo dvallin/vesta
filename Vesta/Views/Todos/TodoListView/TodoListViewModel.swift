@@ -196,6 +196,7 @@ enum FilterMode: String, CaseIterable {
 
         if saveContext() {
             NotificationManager.shared.cancelNotification(for: item)
+            Task { await syncService?.pushLocalChanges() }
             HapticFeedbackManager.shared.generateImpactFeedback(style: .heavy)
 
             let id = UUID()

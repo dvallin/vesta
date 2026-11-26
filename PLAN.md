@@ -28,36 +28,21 @@ This document tracks the technical debt, data-sync improvements, and polish item
   - Change `Recipe.meals` delete rule to `.nullify`.
   - Decide whether `TodoItem.meal` / `TodoItem.shoppingListItem` should use `.nullify` or if `CleanupService.autoSoftDeleteCompletedTodos()` should exclude `TodoItem`s associated with a `Meal`.
 
-### 2.2 Apply Sharing Preferences to Newly Created Entities
-- **Files:** `Vesta/Model/Sync/EntitySharingService.swift`, `Vesta/Model/Sync/SyncService.swift`
-- **Problem:** `isShared` defaults to `false` on `TodoItem`, `Recipe`, `Meal`, and `ShoppingListItem`. `entitySharingService.updateEntitySharingStatus(for: currentUser)` only runs in `VestaMainPage.onAppear` and `UserProfileViewModel.save()`. Any entity created during a session stays `isShared = false` until the user restarts the app or re-saves their profile.
-- **Plan:**
-  - Set `isShared` at entity creation time based on `owner`'s sharing preferences, and/or run `entitySharingService.updateEntitySharingStatus(for: currentUser)` at the start of `SyncService.performPush()` before querying dirty entities.
+### 2.2 [COMPLETED] Apply Sharing Preferences to Newly Created Entities
+- **Files:** `Vesta/Model/Sync/EntitySharingService.swift`, `Vesta/Model/Sync/SyncService.swift`, `Vesta/Helpers/AppServices.swift`, `Vesta/Model/Todos/TodoItem.swift`, `Vesta/Model/Recipe/Recipe.swift`, `Vesta/Model/Meal/Meal.swift`, `Vesta/Model/Shopping/ShoppingListItem.swift`
+- **Status:** Entities now initialize `isShared` from their `owner`'s sharing preferences on creation, and `SyncService.performPush()` runs `entitySharingService.updateEntitySharingStatus(for: currentUser)` before collecting dirty entities so every push reflects current sharing rules.
 
-### 2.3 Consistent Immediate Sync Push & Notification Scheduling Across Flows
-- **Files:**
-  - `Vesta/Views/Recipe/RecipeDetailView/RecipeReadView.swift` (toggling `isFavorite` on line 59 does not call `modelContext.save()` or push)
-  - `Vesta/Views/Recipe/AddRecipeView.swift` (`saveRecipe` does not trigger `syncService.pushLocalChanges()`)
-  - `Vesta/Views/Recipe/RecipeDetailView/RecipeDetailViewModel.swift` (`save` does not trigger `syncService.pushLocalChanges()`)
-  - `Vesta/Views/Recipe/RecipeListView/RecipeListViewModel.swift` (`deleteRecipes` does not trigger `syncService.pushLocalChanges()`)
-  - `Vesta/Views/Meal/AddMealView/AddMealViewModel.swift` (`createMeal` does not trigger `syncService.pushLocalChanges()`)
-  - `Vesta/Views/Meal/MealPlanHelper/MealPlanHelperViewModel.swift` (`acceptProposal` creates a `TodoItem` with a `dueDate` but neither schedules a local notification nor triggers `syncService.pushLocalChanges()`)
-  - `Vesta/Views/Meal/MealDetailView/MealDetailViewModel.swift` (`save` does not trigger `syncService.pushLocalChanges()`)
-  - `Vesta/Views/Meal/MealPlanView/MealPlanViewModel.swift` (`deleteMeal`, `markMealAsDone`, `undoMealDeletion`, `undoMealCompletion` do not trigger `syncService.pushLocalChanges()`)
-  - `Vesta/Views/User/UserProfileViewModel.swift` (`save` does not trigger `syncService.pushLocalChanges()`)
-- **Plan:**
-  - Audit all mutation call sites and ensure `modelContext.save()`, `NotificationManager.shared.scheduleNotification`, and `Task { await syncService.pushLocalChanges() }` are consistently invoked (or centralized via domain services / debounced save listener).
+### 2.3 [COMPLETED] Consistent Immediate Sync Push & Notification Scheduling Across Flows
+- **Files:** `RecipeReadView.swift`, `AddRecipeView.swift`, `RecipeDetailView.swift`, `RecipeDetailViewModel.swift`, `RecipeListView.swift`, `RecipeListViewModel.swift`, `RecipeGenerationView.swift`, `RecipeGenerationViewModel.swift`, `AddMealView.swift`, `AddMealViewModel.swift`, `MealDetailView.swift`, `MealDetailViewModel.swift`, `MealPlanView.swift`, `MealPlanViewModel.swift`, `MealPlanHelperView.swift`, `MealPlanHelperViewModel.swift`, `TodoListViewModel.swift`, `ShoppingListViewModel.swift`, `UserProfileViewModel.swift`, `CategoryManagementView.swift`, `CategoryManagementViewModel.swift`
+- **Status:** Added `modelContext.save()`, `NotificationManager.shared.scheduleNotification`, and `Task { await syncService.pushLocalChanges() }` across all mutation flows.
 
 ### 2.4 [COMPLETED] Fix Duplicate Invite Bug & Add Unfriend Capability
 - **Files:** `Vesta/Views/User/AddFriendView.swift`, `Vesta/Views/User/UserProfileView.swift`, `Vesta/Views/User/UserProfileViewModel.swift`, `Vesta/Model/User/InviteAPIClient.swift`, `Vesta/Model/Firebase/FirebaseAPIClient+Invites.swift`, `Vesta/Model/User/UserInviteService.swift`, `firestore.rules`
 - **Status:** Fixed self-invite and duplicate sent/received invite checks in `AddFriendViewModel.sendInvite`, added `removeFriend` to `InviteAPIClient` / `FirebaseAPIClient+Invites` / `UserInviteService` (with local friend-entity cleanup), updated `firestore.rules` to allow removing oneself from a friend's `friendIds`, and added the unfriend UI & confirmation alert in `UserProfileView`.
 
-### 2.5 Sync User Sharing Preferences & Category Metadata Across Devices
-- **Files:** `Vesta/Model/User/User+Sync.swift`, `Vesta/Model/Todos/TodoItemCategory.swift`
-- **Problem:** `User.toDTO()` does not serialize `shareMeals`, `shareShoppingItems`, or `shareTodoItemCategories`. `TodoItemCategory` is not synced as a standalone entity (only `categoryName` is synced on `TodoItem`), so category `color` and `isFreezable` are lost on secondary devices or after a local data reset.
-- **Plan:**
-  - Include `shareMeals`, `shareShoppingItems`, and shared category names in `User.toDTO()` / `User.update(from:)`.
-  - Sync `TodoItemCategory` metadata (`name`, `color`, `isFreezable`) or embed category definitions on the `User` document.
+### 2.5 [COMPLETED] Sync User Sharing Preferences & Category Metadata Across Devices
+- **Files:** `Vesta/Model/User/User+Sync.swift`, `Vesta/Model/Todos/TodoItemCategory.swift`, `Vesta/Model/Todos/TodoItemCategoryService.swift`, `Vesta/Model/Sync/EntityProcessors/UserEntityProcessor.swift`, `Vesta/Model/Sync/EntityProcessors/EntityProcessorCoordinator.swift`, `Vesta/Model/Sync/SyncService.swift`
+- **Status:** `User.toDTO()` and `SyncService` now serialize `shareMeals`, `shareShoppingItems`, `shareTodoItemCategoryNames`, and `TodoItemCategory` metadata (`name`, `color`, `isFreezable`), and `UserEntityProcessor` reconciles category metadata and shared category relationships on pull.
 
 ---
 

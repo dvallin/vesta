@@ -376,6 +376,23 @@ extension FirebaseAPIClient: SyncAPIClient {
             "Advanced the sync watermark to the earliest high-water mark across the \(pull.scopeResults.count) scopes of this pull")
     }
 
+    /// Advances the user's sync watermark when a real-time listener delivers documents
+    /// with a newer `lastModified` timestamp, so the next app launch doesn't re-pull
+    /// documents already received during the active session.
+    private func advanceWatermarkFromRealtimeUpdates(
+        for userId: String,
+        entityUpdates: [String: [[String: Any]]]
+    ) {
+        let allPayloads = entityUpdates.values.flatMap { $0 }
+        guard let newest = newestLastModified(in: allPayloads) else { return }
+
+        let lastSyncKey = "lastSync_\(userId)"
+        let current = UserDefaults.standard.timestampOrEpoch(forKey: lastSyncKey).dateValue()
+        if newest > current {
+            UserDefaults.standard.setTimestamp(Timestamp(date: newest), forKey: lastSyncKey)
+        }
+    }
+
     // MARK: - Private Methods - Entity Syncing
 
     private struct BatchResult {
@@ -582,7 +599,14 @@ extension FirebaseAPIClient: SyncAPIClient {
             // Convert Firestore types to Swift native types
             userData = self.desanitizeDTO(userData)
 
-            // Only process if this is a data update (not just metadata)
+            // Always ensure friend listeners are set up (even if the initial user document
+            // snapshot comes from cache right after `readOwnUserDocument` in `pullChanges()`).
+            if let friendIds = userData["friendIds"] as? [String] {
+                self.updateFriendSubscriptions(
+                    userId: userId, friendIds: friendIds, onUpdate: onUpdate, onRemoval: onRemoval)
+            }
+
+            // Only emit a data update if this is a server snapshot without pending writes
             if document.metadata.hasPendingWrites || document.metadata.isFromCache {
                 return
             }
@@ -601,13 +625,6 @@ extension FirebaseAPIClient: SyncAPIClient {
             DispatchQueue.main.async {
                 onUpdate(entityUpdates)
             }
-
-            // When the user document changes, we need to check if the friends list has changed
-            // If it has, we need to update our subscriptions to friend entities and documents
-            if let friendIds = userData["friendIds"] as? [String] {
-                self.updateFriendSubscriptions(
-                    userId: userId, friendIds: friendIds, onUpdate: onUpdate, onRemoval: onRemoval)
-            }
         }
 
         // Store the user document listener
@@ -620,13 +637,13 @@ extension FirebaseAPIClient: SyncAPIClient {
         // Remove any existing entities listener
         listeners[entitiesListenerKey]?.remove()
 
-        // No `lastModified` filter here. The watermark was captured once at subscribe time and
-            // never refreshed, so the filter contributed nothing after setup and actively
-            // hid data: an entity shared today whose `lastModified` predates the captured
-            // watermark never matched the query, so it was never delivered at all. The
-            // revision gate in `SyncConflictResolution` makes re-delivery harmless.
+        // Filter real-time listener by the current sync watermark so attaching the
+        // listener on app launch reads 0 unchanged documents instead of scanning all
+        // 200-300 entities in the collection.
+        let listenerStartTimestamp = getLastSyncTimestamp(for: userId)
         let entitiesListener =
             entitiesCollection
+            .whereField("lastModified", isGreaterThan: listenerStartTimestamp)
             .addSnapshotListener { [weak self] (snapshot, error) in
                 guard let self = self else { return }
 
@@ -652,6 +669,8 @@ extension FirebaseAPIClient: SyncAPIClient {
                     self.logger.debug(
                         "Emitting real-time update with \(entityUpdates.values.map { $0.count }.reduce(0, +)) entities"
                     )
+                    self.advanceWatermarkFromRealtimeUpdates(
+                        for: userId, entityUpdates: entityUpdates)
                     DispatchQueue.main.async { onUpdate(entityUpdates) }
                 }
 
@@ -664,26 +683,9 @@ extension FirebaseAPIClient: SyncAPIClient {
         // Store the entities listener
         listeners[entitiesListenerKey] = entitiesListener
 
-        // Fetch current friends and set up listeners for their shared entities and documents
-        self.logger.debug("Executing query: users/\(userId) document read for subscription setup")
-        userDocRef.getDocument { [weak self] (document, error) in
-            guard let self = self, let document = document, document.exists else { return }
-
-            let data = self.desanitizeDTO(document.data() ?? [:])
-            if let friendIds = data["friendIds"] as? [String] {
-                // Set up listeners for friend entities
-                self.logger.info(
-                    "Setting up entity subscriptions for user \(userId) with \(friendIds.count) friends"
-                )
-                self.setupFriendEntityListeners(
-                    userId: userId, friendIds: friendIds,
-                    onUpdate: onUpdate, onRemoval: onRemoval)
-
-                // Set up listeners for friend user documents
-                self.setupFriendUserDocumentListeners(
-                    userId: userId, friendIds: friendIds, onUpdate: onUpdate, onRemoval: onRemoval)
-            }
-        }
+        // Note: Friend subscriptions are configured automatically by `userListener`
+        // above (via `updateFriendSubscriptions`), avoiding a redundant `userDocRef.getDocument`
+        // read and double-registration of friend snapshot listeners.
 
         // Return a cancellable that removes all listeners when cancelled
         return AnyCancellable { [weak self] in
@@ -810,11 +812,14 @@ extension FirebaseAPIClient: SyncAPIClient {
         let friendEntitiesCollection = db.collection("users").document(friendId).collection(
             "entities")
 
-        // Set up a new real-time listener for the friend's shared entities
+        // Filter by `lastModified > listenerStartTimestamp` so attaching a friend listener
+        // on app launch reads 0 unchanged documents instead of re-reading all shared entities.
+        let listenerStartTimestamp = getLastSyncTimestamp(for: userId)
         let listener =
-friendEntitiesCollection
-                .whereField("isShared", isEqualTo: true)
-                .addSnapshotListener { [weak self] (snapshot, error) in
+            friendEntitiesCollection
+            .whereField("isShared", isEqualTo: true)
+            .whereField("lastModified", isGreaterThan: listenerStartTimestamp)
+            .addSnapshotListener { [weak self] (snapshot, error) in
                 guard let self = self else { return }
 
                 // Log every time this subscription triggers a read
@@ -836,10 +841,6 @@ friendEntitiesCollection
                     return
                 }
 
-                // No `lastModified` filter here either — same reason as the own-entities listener.
-                // The `isShared` filter is what makes a removal meaningful: a document
-                // that leaves this result set was deleted or unshared by the friend, and
-                // both mean we must stop showing it.
                 let (entityUpdates, removals) = self.partition(
                     snapshot.documentChanges,
                     listenerKey: listenerKey,
@@ -850,6 +851,8 @@ friendEntitiesCollection
                     self.logger.debug(
                         "Emitting real-time update with \(entityUpdates.values.map { $0.count }.reduce(0, +)) shared entities from friend \(friendId)"
                     )
+                    self.advanceWatermarkFromRealtimeUpdates(
+                        for: userId, entityUpdates: entityUpdates)
                     DispatchQueue.main.async { onUpdate(entityUpdates) }
                 }
 

@@ -14,11 +14,23 @@ extension User {
         )
     }
 
-    func update(from firebaseUser: FirebaseAuth.User) {
+    /// Updates the local User from a FirebaseAuth.User and returns `true` only if
+    /// user-visible profile fields (email, displayName, photoURL, isEmailVerified) changed.
+    @discardableResult
+    func update(from firebaseUser: FirebaseAuth.User) -> Bool {
+        let newPhotoURL = firebaseUser.photoURL?.absoluteString
+        let hasProfileChanges =
+            self.email != firebaseUser.email
+            || self.displayName != firebaseUser.displayName
+            || self.photoURL != newPhotoURL
+            || self.isEmailVerified != firebaseUser.isEmailVerified
+
         self.email = firebaseUser.email
         self.displayName = firebaseUser.displayName
-        self.photoURL = firebaseUser.photoURL?.absoluteString
+        self.photoURL = newPhotoURL
         self.isEmailVerified = firebaseUser.isEmailVerified
         self.lastSignInAt = firebaseUser.metadata.lastSignInDate ?? Date()
+
+        return hasProfileChanges
     }
 }

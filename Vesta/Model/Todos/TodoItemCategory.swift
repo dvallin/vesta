@@ -16,4 +16,12 @@ class TodoItemCategory {
         self.isFreezable = isFreezable
         self.todoItems = []
     }
+
+    func toDTO() -> [String: Any] {
+        [
+            "name": name,
+            "color": color as Any,
+            "isFreezable": isFreezable,
+        ]
+    }
 }

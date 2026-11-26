@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MealPlanHelperView: View {
     @EnvironmentObject private var auth: UserAuthService
+    @EnvironmentObject private var syncService: SyncService
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Query<Meal>(
@@ -130,7 +131,7 @@ struct MealPlanHelperView: View {
             }
         }
         .onAppear {
-            viewModel.configureEnvironment(modelContext, auth)
+            viewModel.configureEnvironment(modelContext, auth, syncService: syncService)
             viewModel.analyzeAndPropose(allMeals: allMeals, allRecipes: allRecipes)
         }
     }

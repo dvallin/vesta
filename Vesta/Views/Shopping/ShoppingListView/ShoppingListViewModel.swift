@@ -87,6 +87,7 @@ import SwiftUI
         item.todoItem?.softDelete(currentUser: currentUser)
 
         if saveContext() {
+            Task { await syncService?.pushLocalChanges() }
             HapticFeedbackManager.shared.generateImpactFeedback(style: .heavy)
 
             let id = UUID()

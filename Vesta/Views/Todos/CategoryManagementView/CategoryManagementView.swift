@@ -4,6 +4,8 @@ import SwiftUI
 struct CategoryManagementView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @EnvironmentObject private var auth: UserAuthService
+    @EnvironmentObject private var syncService: SyncService
     @Query(sort: \TodoItemCategory.name) var categories: [TodoItemCategory]
 
     @State private var viewModel = CategoryManagementViewModel()
@@ -97,7 +99,7 @@ struct CategoryManagementView: View {
             }
         }
         .onAppear {
-            viewModel.configureContext(modelContext)
+            viewModel.configureContext(modelContext, auth: auth, syncService: syncService)
         }
     }
 

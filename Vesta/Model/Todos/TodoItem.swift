@@ -131,6 +131,14 @@ class TodoItem: SyncableEntity {
         self.shoppingListItem = shoppingListItem
         self.category = category
         self.owner = owner
+        if let owner = owner {
+            let categoryShared =
+                category != nil
+                && owner.shareTodoItemCategories.contains { $0.name == category?.name }
+            let mealShared = meal != nil && (owner.shareMeals ?? false)
+            let shoppingShared = shoppingListItem != nil && (owner.shareShoppingItems ?? false)
+            self.isShared = categoryShared || mealShared || shoppingShared
+        }
     }
 
     static func create(

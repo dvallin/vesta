@@ -44,6 +44,12 @@ extension User {
         dto["displayName"] = displayName as Any
         dto["photoURL"] = photoURL as Any
 
+        // Sharing preferences
+        dto["shareMeals"] = shareMeals ?? false
+        dto["shareShoppingItems"] = shareShoppingItems ?? false
+        dto["shareTodoItemCategoryNames"] = shareTodoItemCategories.map { $0.name }
+        dto["sharedCategories"] = shareTodoItemCategories.map { $0.toDTO() }
+
         dto["friendIds"] = friends.compactMap { $0.uid }
         dto["receivedInvites"] = receivedInvites.map { $0.toDTO() }
         dto["sentInvites"] = sentInvites.map { $0.toDTO() }
@@ -90,6 +96,14 @@ extension User {
 
         if let isOnHoliday = data["isOnHoliday"] as? Bool {
             self.isOnHoliday = isOnHoliday
+        }
+
+        if let shareMeals = data["shareMeals"] as? Bool {
+            self.shareMeals = shareMeals
+        }
+
+        if let shareShoppingItems = data["shareShoppingItems"] as? Bool {
+            self.shareShoppingItems = shareShoppingItems
         }
 
         if data.keys.contains("holidayStartDate") {

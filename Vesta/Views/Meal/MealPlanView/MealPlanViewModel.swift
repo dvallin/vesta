@@ -3,6 +3,7 @@ import SwiftUI
 
 @Observable class MealPlanViewModel {
     private var auth: UserAuthService?
+    private var syncService: SyncService?
     private var modelContext: ModelContext?
 
     var selectedMeal: Meal?
@@ -11,9 +12,12 @@ import SwiftUI
     var toastMessages: [ToastMessage] = []
     var filterMode: MealPlanFilterMode = .all
 
-    func configureContext(_ context: ModelContext, _ auth: UserAuthService) {
+    func configureContext(
+        _ context: ModelContext, _ auth: UserAuthService, syncService: SyncService? = nil
+    ) {
         self.modelContext = context
         self.auth = auth
+        self.syncService = syncService
     }
 
     func activeMeals(from meals: [Meal]) -> [Meal] {
@@ -189,6 +193,7 @@ import SwiftUI
         meal.todoItem?.softDelete(currentUser: currentUser)
 
         if saveContext() {
+            Task { await syncService?.pushLocalChanges() }
             HapticFeedbackManager.shared.generateImpactFeedback(style: .heavy)
 
             let id = UUID()
@@ -216,6 +221,7 @@ import SwiftUI
 
         if saveContext() {
             NotificationManager.shared.scheduleNotification(for: todoItem)
+            Task { await syncService?.pushLocalChanges() }
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .success)
 
             let id = UUID()
@@ -247,6 +253,7 @@ import SwiftUI
         toastMessages.removeAll { $0.id == id }
 
         if saveContext() {
+            Task { await syncService?.pushLocalChanges() }
             HapticFeedbackManager.shared.generateImpactFeedback(style: .medium)
         }
     }
@@ -261,6 +268,7 @@ import SwiftUI
         toastMessages.removeAll { $0.id == id }
 
         if saveContext() {
+            Task { await syncService?.pushLocalChanges() }
             HapticFeedbackManager.shared.generateImpactFeedback(style: .medium)
         }
     }

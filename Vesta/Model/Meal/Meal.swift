@@ -67,6 +67,7 @@ class Meal: SyncableEntity {
         self.mealType = mealType
         self.shoppingListItems = []
         self.owner = owner
+        self.isShared = owner?.shareMeals ?? false
         self.dirty = true
     }
 

@@ -52,11 +52,12 @@ class SyncServiceTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        try await container.mainContext.delete(model: User.self)
-        try await container.mainContext.delete(model: TodoItem.self)
-        try await container.mainContext.delete(model: Meal.self)
-        try await container.mainContext.delete(model: Recipe.self)
-        try await container.mainContext.delete(model: ShoppingListItem.self)
+        container = nil
+        context = nil
+        auth = nil
+        stubClient = nil
+        syncService = nil
+        currentUser = nil
     }
 
     // MARK: - Push
@@ -127,6 +128,41 @@ class SyncServiceTests: XCTestCase {
         XCTAssertFalse(todo.dirty)
     }
 
+    func testPushReconcilesSharingStatusForNewlyCreatedEntities() async throws {
+        // Ensure auth.currentUser is still set after any async listener fire from setUp
+        auth.setCurrentUser(user: currentUser)
+
+        // Given the current user has meal sharing enabled
+        currentUser.shareMeals = true
+        let sharedCategory = TodoItemCategory(name: "Household", color: "#00FF00", isFreezable: true)
+        context.insert(sharedCategory)
+        currentUser.shareTodoItemCategories = [sharedCategory]
+        currentUser.markAsSynced()
+        try context.save()
+
+        // When a recipe and a todo item are created (even if isShared was manually false)
+        let recipe = Recipe(title: "Shared Pasta", details: "Yum", owner: currentUser)
+        recipe.isShared = false
+        let todo = TodoItem.create(
+            title: "Clean kitchen", details: "", category: sharedCategory, owner: currentUser)
+        todo.isShared = false
+        context.insert(recipe)
+        context.insert(todo)
+        try context.save()
+
+        await syncService.pushLocalChanges()
+
+        // Then both entities are updated to isShared == true and pushed with isShared == true
+        XCTAssertTrue(recipe.isShared)
+        XCTAssertTrue(todo.isShared)
+
+        let pushedRecipe = stubClient.syncedDTOs.first { ($0["uid"] as? String) == recipe.uid }
+        XCTAssertEqual(pushedRecipe?["isShared"] as? Bool, true)
+
+        let pushedTodo = stubClient.syncedDTOs.first { ($0["uid"] as? String) == todo.uid }
+        XCTAssertEqual(pushedTodo?["isShared"] as? Bool, true)
+    }
+
     // MARK: - Pull
 
     func testPullAppliesEntitiesKeyedByEntityType() async throws {
@@ -164,6 +200,14 @@ class SyncServiceTests: XCTestCase {
 
         XCTAssertEqual(stubClient.fetchCallCount, 1)
         XCTAssertTrue(try context.fetch(FetchDescriptor<TodoItem>()).isEmpty)
+    }
+
+    func testStartSyncIsIdempotentWhenAlreadyRunningForCurrentUser() {
+        syncService.startSync()
+        syncService.startSync()
+
+        // Calling startSync a second time for the same user should not tear down or fail
+        syncService.stopSync()
     }
 
     // MARK: - Helpers

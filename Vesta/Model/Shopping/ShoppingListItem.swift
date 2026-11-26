@@ -42,6 +42,7 @@ class ShoppingListItem: SyncableEntity {
         self.todoItem = todoItem
         self.meals = []
         self.owner = owner
+        self.isShared = owner?.shareShoppingItems ?? false
         self.dirty = true
     }
 

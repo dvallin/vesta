@@ -55,12 +55,14 @@ class EntitySharingService: ObservableObject {
             ownerId: user.uid, categoriesToShare: todoCategoriesToShare, shareMeals: shareMeals,
             shareShoppingItems: shareShoppingItems)
 
-        // Save changes
-        do {
-            try modelContext.save()
-            logger.info("Successfully updated sharing status for \(updatedCount) entities")
-        } catch {
-            logger.error("Failed to save sharing status changes: \(error.localizedDescription)")
+        // Save changes only when something actually changed
+        if updatedCount > 0 {
+            do {
+                try modelContext.save()
+                logger.info("Successfully updated sharing status for \(updatedCount) entities")
+            } catch {
+                logger.error("Failed to save sharing status changes: \(error.localizedDescription)")
+            }
         }
 
         return updatedCount

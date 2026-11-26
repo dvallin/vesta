@@ -105,12 +105,15 @@ import os
                 let updatedCount = sharingService.updateEntitySharingStatus(for: currentUser)
                 logger.info("Updated sharing status for \(updatedCount) entities")
 
+                Task { await syncService?.pushLocalChanges() }
+
                 showToast(
                     message: NSLocalizedString(
                         "Sharing preferences updated",
                         comment: "Success message for updating sharing preferences"))
             } else {
                 logger.error("Sharing service not initialized")
+                Task { await syncService?.pushLocalChanges() }
                 showToast(
                     message: NSLocalizedString(
                         "Sharing preferences updated but entity sharing status not updated",

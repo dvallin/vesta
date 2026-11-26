@@ -4,9 +4,17 @@ import SwiftData
 
 class UserEntityProcessor: BaseEntityProcessor, EntityProcessor {
     var users: UserService
+    var todoItemCategories: TodoItemCategoryService
 
-    init(modelContext: ModelContext, logger: Logger, users: UserService) {
+    init(
+        modelContext: ModelContext,
+        logger: Logger,
+        users: UserService,
+        todoItemCategories: TodoItemCategoryService? = nil
+    ) {
         self.users = users
+        self.todoItemCategories =
+            todoItemCategories ?? TodoItemCategoryService(modelContext: modelContext)
         super.init(modelContext: modelContext, logger: logger)
     }
 
@@ -47,9 +55,85 @@ class UserEntityProcessor: BaseEntityProcessor, EntityProcessor {
 
             reconcileMany(\.friends, of: user, from: data, key: "friendIds", fetchMany: users.fetchMany)
 
+            // Reconcile category metadata (color, isFreezable) before resolving shared categories
+            if let categoriesDTOs = data["categories"] as? [[String: Any]] {
+                todoItemCategories.reconcileCategories(from: categoriesDTOs)
+            } else if let sharedCategoriesDTOs = data["sharedCategories"] as? [[String: Any]] {
+                todoItemCategories.reconcileCategories(from: sharedCategoriesDTOs)
+            }
+
+            // Reconcile shared todo item categories by name
+            if let sharedCategoryNames = data["shareTodoItemCategoryNames"] as? [String] {
+                user.shareTodoItemCategories = sharedCategoryNames.compactMap { name in
+                    todoItemCategories.fetchOrCreate(named: name)
+                }
+            }
+
+            // If this User document belongs to a friend (not the primary signed-in user
+            // when they have sharing preferences in the payload), prune any locally cached
+            // entities owned by this user that are no longer shared according to their
+            // updated sharing preferences. This handles unsharing without needing an
+            // unfiltered full-collection snapshot listener on the friend's entities.
+            let hasSharingPreferenceKeys =
+                data.keys.contains("shareMeals")
+                || data.keys.contains("shareShoppingItems")
+                || data.keys.contains("shareTodoItemCategoryNames")
+            if hasSharingPreferenceKeys {
+                pruneUnsharedEntitiesOwnedByFriend(user)
+            }
+
             // The pending state is deliberately NOT cleared here. Only the push that
             // carried a revision may acknowledge it — see `SyncConflictResolution`.
             self.logger.debug("Successfully processed User: \(uid)")
+        }
+    }
+
+    /// Removes locally cached entities owned by a friend that no longer match that friend's
+    /// sharing preferences (`shareMeals`, `shareShoppingItems`, `shareTodoItemCategories`).
+    /// Never deletes entities owned by the signed-in user (`user.dirty` or own user).
+    @MainActor
+    private func pruneUnsharedEntitiesOwnedByFriend(_ user: User) {
+        // Only prune for friend users (a friend's entities are foreign copies; our own
+        // entities are never pruned). A friend user is one that appears in another local
+        // user's `friends` list and has no outgoing/incoming invites or self-dirty edits.
+        let allUsers = (try? users.fetchAll()) ?? []
+        let isFriendOfLocalUser = allUsers.contains { other in
+            other.uid != user.uid && other.friends.contains(where: { $0.uid == user.uid })
+        }
+        guard isFriendOfLocalUser else { return }
+
+        let shareMeals = user.shareMeals ?? false
+        let shareShopping = user.shareShoppingItems ?? false
+        let sharedCategoryNames = Set(user.shareTodoItemCategories.map(\.name))
+
+        if !shareMeals {
+            if let meals = try? MealService(modelContext: modelContext).fetchByOwnerId(user.uid) {
+                for meal in meals { modelContext.delete(meal) }
+            }
+            if let recipes = try? RecipeService(modelContext: modelContext).fetchByOwnerId(user.uid)
+            {
+                for recipe in recipes { modelContext.delete(recipe) }
+            }
+        }
+
+        if !shareShopping {
+            if let shopping = try? ShoppingListItemService(modelContext: modelContext)
+                .fetchByOwnerId(user.uid)
+            {
+                for item in shopping { modelContext.delete(item) }
+            }
+        }
+
+        if let todos = try? TodoItemService(modelContext: modelContext).fetchByOwnerId(user.uid) {
+            for todo in todos {
+                let categoryShared =
+                    todo.category != nil && sharedCategoryNames.contains(todo.category!.name)
+                let mealShared = todo.meal != nil && shareMeals
+                let shoppingShared = todo.shoppingListItem != nil && shareShopping
+                if !(categoryShared || mealShared || shoppingShared) {
+                    modelContext.delete(todo)
+                }
+            }
         }
     }
 }

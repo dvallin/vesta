@@ -93,7 +93,8 @@ final class AppServices {
         let syncService = SyncService(
             auth: auth,
             entityProcessors: entityProcessors,
-            modelContext: modelContext)
+            modelContext: modelContext,
+            entitySharingService: entitySharingService)
 
         let cleanupService = CleanupService(
             modelContext: modelContext, userAuth: auth, syncService: syncService)

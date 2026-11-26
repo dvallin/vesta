@@ -23,6 +23,7 @@ enum RecipeSortOption: String, CaseIterable, Identifiable {
 
 struct RecipeListView: View {
     @EnvironmentObject private var auth: UserAuthService
+    @EnvironmentObject private var syncService: SyncService
     @Environment(\.modelContext) private var modelContext
     @Query<Recipe>(
         filter: #Predicate { recipe in recipe.deletedAt == nil },
@@ -128,7 +129,7 @@ struct RecipeListView: View {
             AddRecipeView()
         }
         .onAppear {
-            viewModel.configureContext(modelContext, auth)
+            viewModel.configureContext(modelContext, auth, syncService: syncService)
         }
     }
 

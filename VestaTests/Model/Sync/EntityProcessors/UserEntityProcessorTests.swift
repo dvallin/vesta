@@ -489,4 +489,82 @@ class UserEntityProcessorTests: XCTestCase {
         XCTAssertEqual(fetchedUser?.displayName, "Renamed")
         XCTAssertEqual(fetchedUser?.friends.map { $0.uid }, ["friend-to-keep"])
     }
+
+    func testProcessUserReconcilesCategoriesAndSharingPreferences() async throws {
+        let userData: [String: Any] = [
+            "uid": "user-with-prefs",
+            "displayName": "Pref User",
+            "createdAt": Date(),
+            "lastSignInAt": Date(),
+            "isEmailVerified": true,
+            "shareMeals": true,
+            "shareShoppingItems": false,
+            "categories": [
+                ["name": "Chores", "color": "#112233", "isFreezable": true],
+                ["name": "Private", "color": "#445566", "isFreezable": false],
+            ],
+            "shareTodoItemCategoryNames": ["Chores"],
+        ]
+
+        try await processor.process(entities: [userData])
+
+        let fetchedUser = try userService.fetchUnique(withUID: "user-with-prefs")
+        XCTAssertNotNil(fetchedUser)
+        XCTAssertEqual(fetchedUser?.shareMeals, true)
+        XCTAssertEqual(fetchedUser?.shareShoppingItems, false)
+        XCTAssertEqual(fetchedUser?.shareTodoItemCategories.map(\.name), ["Chores"])
+
+        let categoryService = TodoItemCategoryService(modelContext: context)
+        let chores = categoryService.fetchOrCreate(named: "Chores")
+        XCTAssertEqual(chores?.color, "#112233")
+        XCTAssertEqual(chores?.isFreezable, true)
+
+        let privateCat = categoryService.fetchOrCreate(named: "Private")
+        XCTAssertEqual(privateCat?.color, "#445566")
+        XCTAssertEqual(privateCat?.isFreezable, false)
+    }
+
+    func testProcessFriendUserPrunesUnsharedEntitiesLocally() async throws {
+        // Given currentUser has a friend who previously shared meals and a "Household" category
+        let friend = User(uid: "friend-unsharing", email: "friend@example.com")
+        context.insert(friend)
+        currentUser.friends = [friend]
+
+        let householdCat = TodoItemCategory(name: "Household")
+        let workCat = TodoItemCategory(name: "Work")
+        context.insert(householdCat)
+        context.insert(workCat)
+
+        let friendRecipe = Recipe(title: "Friend Recipe", details: "", owner: friend)
+        let friendHouseholdTodo = TodoItem(
+            title: "Friend Household Task", details: "", category: householdCat, owner: friend)
+        let friendWorkTodo = TodoItem(
+            title: "Friend Work Task", details: "", category: workCat, owner: friend)
+        let ownTodo = TodoItem(title: "My Own Task", details: "", category: workCat, owner: currentUser)
+
+        context.insert(friendRecipe)
+        context.insert(friendHouseholdTodo)
+        context.insert(friendWorkTodo)
+        context.insert(ownTodo)
+        try context.save()
+
+        // When the friend unshares meals and only shares "Household" (not "Work")
+        let friendDTO: [String: Any] = [
+            "uid": "friend-unsharing",
+            "shareMeals": false,
+            "shareShoppingItems": false,
+            "shareTodoItemCategoryNames": ["Household"],
+        ]
+        try await processor.process(entities: [friendDTO])
+        try context.save()
+
+        // Then the friend's unshared recipe and "Work" todo are pruned locally,
+        // while the friend's "Household" todo and our own todo remain intact
+        let remainingRecipes = try context.fetch(FetchDescriptor<Recipe>())
+        XCTAssertTrue(remainingRecipes.isEmpty)
+
+        let remainingTodos = try context.fetch(FetchDescriptor<TodoItem>())
+        let remainingTitles = Set(remainingTodos.map(\.title))
+        XCTAssertEqual(remainingTitles, ["Friend Household Task", "My Own Task"])
+    }
 }

@@ -45,6 +45,8 @@ class UserAuthService: ObservableObject {
         }
     }
 
+    private var isManualUserOverride = false
+
     @MainActor
     private func applyAuthStateChange(firebaseUser: FirebaseAuth.User?) {
         guard let modelContext = modelContext else {
@@ -53,14 +55,17 @@ class UserAuthService: ObservableObject {
         }
 
         if let firebaseUser = firebaseUser {
+            isManualUserOverride = false
             // User signed in
             logger.info("Auth state changed: user signed in with UID: \(firebaseUser.uid)")
 
             if let existingUser = try? userService.fetchUnique(withUID: firebaseUser.uid) {
-                // Update existing user
+                // Update existing user; only mark dirty if profile fields actually changed
+                // so cold launches don't force an unnecessary Firestore User write.
                 logger.debug("Updating existing user with UID: \(firebaseUser.uid)")
-                existingUser.update(from: firebaseUser)
-                existingUser.markAsDirty()
+                if existingUser.update(from: firebaseUser) {
+                    existingUser.markAsDirty()
+                }
                 self.currentUser = existingUser
             } else {
                 // Create new user
@@ -77,7 +82,8 @@ class UserAuthService: ObservableObject {
                 logger.error("Failed to save user data: \(error.localizedDescription)")
             }
         } else {
-            // User signed out
+            // User signed out (ignore if a unit test/preview manually injected a user)
+            guard !isManualUserOverride else { return }
             logger.info("Auth state changed: user signed out")
             self.currentUser = nil
         }
@@ -312,8 +318,10 @@ class UserAuthService: ObservableObject {
     func signOut() -> Future<Void, Error> {
         return Future { [weak self] promise in
             self?.logger.info("Attempting to sign out user")
+            self?.isManualUserOverride = false
             do {
                 try Auth.auth().signOut()
+                self?.currentUser = nil
                 self?.logger.info("User signed out successfully")
                 promise(.success(()))
             } catch {
@@ -354,6 +362,7 @@ class UserAuthService: ObservableObject {
 
     func setCurrentUser(user: User) {
         logger.debug("Manually setting current user: \(user.uid)")
+        self.isManualUserOverride = true
         self.currentUser = user
     }
 

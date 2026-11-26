@@ -3,6 +3,7 @@ import SwiftUI
 
 @Observable class MealDetailViewModel {
     private var auth: UserAuthService?
+    private var syncService: SyncService?
     private var dismiss: DismissAction?
     private var modelContext: ModelContext?
 
@@ -13,16 +14,21 @@ import SwiftUI
     }
 
     func configureEnvironment(
-        _ context: ModelContext, _ dismiss: DismissAction, _ auth: UserAuthService
+        _ context: ModelContext,
+        _ dismiss: DismissAction,
+        _ auth: UserAuthService,
+        syncService: SyncService? = nil
     ) {
         self.modelContext = context
         self.auth = auth
+        self.syncService = syncService
         self.dismiss = dismiss
     }
 
     func save() {
         do {
             try modelContext?.save()
+            Task { await syncService?.pushLocalChanges() }
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .success)
 
             dismiss?()

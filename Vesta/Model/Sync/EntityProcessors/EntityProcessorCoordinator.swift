@@ -26,7 +26,8 @@ class EntityProcessorCoordinator {
         self.userProcessor = UserEntityProcessor(
             modelContext: modelContext,
             logger: logger,
-            users: users
+            users: users,
+            todoItemCategories: todoItemCategories
         )
 
         self.todoItemProcessor = TodoItemEntityProcessor(

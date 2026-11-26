@@ -44,4 +44,19 @@ class TodoItemCategoryService {
 
         return (try? modelContext.fetch(fetchDescriptor)) ?? []
     }
+
+    /// Upserts category definitions (name, color, isFreezable) from synced User DTO payloads.
+    func reconcileCategories(from dtos: [[String: Any]]) {
+        for dto in dtos {
+            guard let name = dto["name"] as? String else { continue }
+            guard let category = fetchOrCreate(named: name) else { continue }
+
+            if dto.keys.contains("color") {
+                category.color = dto["color"] as? String
+            }
+            if let isFreezable = dto["isFreezable"] as? Bool {
+                category.isFreezable = isFreezable
+            }
+        }
+    }
 }

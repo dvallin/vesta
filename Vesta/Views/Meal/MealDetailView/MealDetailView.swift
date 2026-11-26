@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MealDetailView: View {
     @EnvironmentObject private var auth: UserAuthService
+    @EnvironmentObject private var syncService: SyncService
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @State private var viewModel: MealDetailViewModel
@@ -112,7 +113,7 @@ struct MealDetailView: View {
                 #endif
             }
             .onAppear {
-                viewModel.configureEnvironment(modelContext, dismiss, auth)
+                viewModel.configureEnvironment(modelContext, dismiss, auth, syncService: syncService)
             }
         }
     }

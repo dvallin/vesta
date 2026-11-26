@@ -38,6 +38,7 @@ enum RecipeFilterMode: String, CaseIterable, Identifiable {
 @Observable class RecipeListViewModel {
     private var modelContext: ModelContext?
     private var auth: UserAuthService?
+    private var syncService: SyncService?
 
     var searchText: String = ""
     var sortOption: RecipeSortOption = .title
@@ -48,9 +49,12 @@ enum RecipeFilterMode: String, CaseIterable, Identifiable {
     var showUntagged: Bool = false
     var isPresentingAddRecipeView = false
 
-    func configureContext(_ context: ModelContext, _ auth: UserAuthService) {
+    func configureContext(
+        _ context: ModelContext, _ auth: UserAuthService, syncService: SyncService? = nil
+    ) {
         self.modelContext = context
         self.auth = auth
+        self.syncService = syncService
     }
 
     func filteredAndSortedRecipes(from recipes: [Recipe]) -> [Recipe] {
@@ -177,7 +181,11 @@ enum RecipeFilterMode: String, CaseIterable, Identifiable {
             recipes[index].softDelete(currentUser: currentUser)
         }
 
-        return saveContext()
+        let saved = saveContext()
+        if saved {
+            Task { await syncService?.pushLocalChanges() }
+        }
+        return saved
     }
 
     private func saveContext() -> Bool {

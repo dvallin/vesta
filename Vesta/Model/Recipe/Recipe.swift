@@ -50,6 +50,7 @@ class Recipe: SyncableEntity {
         self.steps = []
         self.meals = []
         self.owner = owner
+        self.isShared = owner?.shareMeals ?? false
         self.dirty = true
         self.createdAt = Date()
 

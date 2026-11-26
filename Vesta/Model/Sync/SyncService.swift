@@ -19,9 +19,11 @@ class SyncService: ObservableObject {
     private let auth: UserAuthService
     private let apiClient: SyncAPIClient
     private let entityProcessors: EntityProcessorCoordinator
+    private let entitySharingService: EntitySharingService?
 
     private var syncTask: Task<Void, Never>?
     private var realTimeSubscription: AnyCancellable?
+    private var activeSyncUserId: String?
     /// The push currently in flight, so a concurrent caller can wait for it instead of
     /// having its push discarded.
     private var currentPushTask: Task<SyncPushOutcome, Never>?
@@ -34,17 +36,36 @@ class SyncService: ObservableObject {
         apiClient: SyncAPIClient = FirebaseAPIClient(),
         auth: UserAuthService,
         entityProcessors: EntityProcessorCoordinator,
-        modelContext: ModelContext
+        modelContext: ModelContext,
+        entitySharingService: EntitySharingService? = nil
     ) {
         self.apiClient = apiClient
         self.auth = auth
         self.entityProcessors = entityProcessors
         self.modelContext = modelContext
+        self.entitySharingService =
+            entitySharingService
+            ?? EntitySharingService(
+                modelContext: modelContext,
+                todoItemService: TodoItemService(modelContext: modelContext),
+                mealService: MealService(modelContext: modelContext),
+                recipeService: RecipeService(modelContext: modelContext),
+                shoppingItemService: ShoppingListItemService(modelContext: modelContext)
+            )
     }
 
     /// Start sync operations: initial pull + real-time subscription + periodic push.
+    /// If sync is already active for the current user, this is a no-op to avoid
+    /// tearing down and recreating Firestore listeners on view re-appearances.
     func startSync() {
+        let currentUserId = auth.currentUser?.uid
+        if syncTask != nil, let currentUserId, activeSyncUserId == currentUserId {
+            self.logger.debug("Sync service already running for user \(currentUserId); skipping restart")
+            return
+        }
+
         stopSync()
+        activeSyncUserId = currentUserId
 
         self.logger.info("Starting sync service")
 
@@ -86,6 +107,7 @@ class SyncService: ObservableObject {
 
         syncTask?.cancel()
         syncTask = nil
+        activeSyncUserId = nil
 
         realTimeSubscription?.cancel()
         realTimeSubscription = nil
@@ -119,6 +141,13 @@ class SyncService: ObservableObject {
     }
 
     private func performPush() async -> SyncPushOutcome {
+        // Reconcile sharing flags on all user-owned entities before collecting dirty
+        // items so newly created or re-categorized entities always reflect the user's
+        // current sharing preferences.
+        if let currentUser = auth.currentUser {
+            entitySharingService?.updateEntitySharingStatus(for: currentUser)
+        }
+
         let dirtyEntities = fetchAllDirty()
 
         guard !dirtyEntities.isEmpty else { return .nothingToPush }
@@ -130,8 +159,24 @@ class SyncService: ObservableObject {
         // push is in flight produces a higher revision and stays pending.
         let pushedRevisions = dirtyEntities.map { ($0, $0.localRevision) }
 
+        let allCategoriesDTO = TodoItemCategoryService(modelContext: modelContext)
+            .fetchAllCategories()
+            .map { $0.toDTO() }
+        let currentUserUid = auth.currentUser?.uid
+
+        let dtos: [[String: Any]] = dirtyEntities.map { entity in
+            var dto = entity.toDTO()
+            if (dto["entityType"] as? String) == "User",
+                let uid = dto["uid"] as? String,
+                uid == currentUserUid
+            {
+                dto["categories"] = allCategoriesDTO
+            }
+            return dto
+        }
+
         do {
-            try await apiClient.syncEntities(dtos: dirtyEntities.map { $0.toDTO() })
+            try await apiClient.syncEntities(dtos: dtos)
         } catch {
             // The entities stay dirty, so the next cycle retries them.
             self.logger.error("Push failed: \(error.localizedDescription, privacy: .public)")

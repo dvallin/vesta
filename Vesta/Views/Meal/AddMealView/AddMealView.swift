@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AddMealView: View {
     @EnvironmentObject private var auth: UserAuthService
+    @EnvironmentObject private var syncService: SyncService
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Query<Recipe>(
@@ -90,8 +91,8 @@ struct AddMealView: View {
             }
         }
         .onAppear {
-            recipeViewModel.configureContext(modelContext, auth)
-            mealViewModel.configureEnvironment(modelContext, dismiss, auth)
+            recipeViewModel.configureContext(modelContext, auth, syncService: syncService)
+            mealViewModel.configureEnvironment(modelContext, dismiss, auth, syncService: syncService)
 
             // Set default filter to show recipes that aren't already planned
             recipeViewModel.filterMode = .notPlanned
