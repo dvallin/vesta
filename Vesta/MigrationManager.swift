@@ -11,6 +11,33 @@ struct MigrationManager {
             validateRelationshipIntegrity(in: context)
         #endif
         refreshAllNotifications(in: context)
+        backfillCachedRecipeTitles(in: context)
+    }
+    
+    /// Backfills cachedRecipeTitle for existing meals that don't have it yet
+    static func backfillCachedRecipeTitles(in context: ModelContext) {
+        let descriptor = FetchDescriptor<Meal>(
+            predicate: #Predicate<Meal> { meal in
+                meal.cachedRecipeTitle == nil
+            }
+        )
+        
+        do {
+            let meals = try context.fetch(descriptor)
+            var updatedCount = 0
+            for meal in meals {
+                if let recipe = meal.recipe {
+                    meal.cachedRecipeTitle = recipe.title
+                    updatedCount += 1
+                }
+            }
+            if updatedCount > 0 {
+                try context.save()
+                logger.info("Backfilled cachedRecipeTitle for \(updatedCount) meals")
+            }
+        } catch {
+            logger.error("Failed to backfill cached recipe titles: \(error.localizedDescription)")
+        }
     }
 
     static func refreshAllNotifications(in context: ModelContext) {

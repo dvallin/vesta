@@ -11,7 +11,7 @@ struct NextMealView: View {
                 onSelect()
             }) {
                 VStack(alignment: .leading) {
-                    Text(meal.recipe?.title ?? "No Recipe")
+                    Text(meal.recipe?.title ?? meal.cachedRecipeTitle ?? NSLocalizedString("Recipe Deleted", comment: "Placeholder for deleted recipe"))
                         .font(.headline)
                     if let dueDate = meal.todoItem?.dueDate {
                         Text(dueDate.formattedForDisplay(includeTime: false))

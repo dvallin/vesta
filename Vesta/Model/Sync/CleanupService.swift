@@ -25,11 +25,8 @@ struct SoftDeletedItem: Identifiable {
         // Set display name based on entity type
         switch entity {
         case let meal as Meal:
-            if let recipe = meal.recipe {
-                self.displayName = "\(recipe.title) (\(meal.mealType.displayName))"
-            } else {
-                self.displayName = "Meal (\(meal.mealType.displayName))"
-            }
+            let recipeName = meal.recipe?.title ?? meal.cachedRecipeTitle ?? "Meal"
+            self.displayName = "\(recipeName) (\(meal.mealType.displayName))"
         case let recipe as Recipe:
             self.displayName = recipe.title
         case let todoItem as TodoItem:

@@ -13,6 +13,7 @@ extension Meal {
 
             "scalingFactor": scalingFactor,
             "mealType": mealType.rawValue,
+            "cachedRecipeTitle": cachedRecipeTitle as Any,
             "deletedAt": deletedAt as Any,
             "expireAt": expireAt as Any,
         ]
@@ -48,6 +49,11 @@ extension Meal {
             let mealType = MealType(rawValue: mealTypeRaw)
         {
             self.mealType = mealType
+        }
+        
+        // Handle cachedRecipeTitle: if key is present, set it (even if nil)
+        if dto.keys.contains("cachedRecipeTitle") {
+            self.cachedRecipeTitle = dto["cachedRecipeTitle"] as? String
         }
     }
 }

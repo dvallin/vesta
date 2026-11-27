@@ -26,7 +26,7 @@ class Recipe: SyncableEntity {
     @Relationship(deleteRule: .cascade, inverse: \RecipeStep.recipe)
     var steps: [RecipeStep]
 
-    @Relationship(deleteRule: .cascade)
+    @Relationship(deleteRule: .nullify)
     var meals: [Meal]
 
     var seasonality: Seasonality?
@@ -217,6 +217,10 @@ class Recipe: SyncableEntity {
 
     func setTitle(_ newTitle: String, currentUser: User) {
         title = newTitle
+        // Update cached title on all meals
+        for meal in meals {
+            meal.cachedRecipeTitle = newTitle
+        }
         markAsDirty()
     }
 
