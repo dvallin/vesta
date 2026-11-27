@@ -15,36 +15,21 @@ struct VestaMainPage: View {
         if let currentUser = auth.currentUser {
             TabView {
                 TodoListView().tabItem {
-                    Label("Today", systemImage: "list.bullet")
-                }
-                .onAppear {
-                    HapticFeedbackManager.shared.generateImpactFeedback(style: .medium)
+                    Label(NSLocalizedString("Today", comment: "Tab title today"), systemImage: "list.bullet")
                 }
                 MealPlanView().tabItem {
-                    Label("Meals", systemImage: "fork.knife")
-                }
-                .onAppear {
-                    HapticFeedbackManager.shared.generateImpactFeedback(style: .medium)
+                    Label(NSLocalizedString("Meals", comment: "Tab title meals"), systemImage: "fork.knife")
                 }
                 RecipeListView().tabItem {
-                    Label("Recipes", systemImage: "book")
-                }
-                .onAppear {
-                    HapticFeedbackManager.shared.generateImpactFeedback(style: .medium)
+                    Label(NSLocalizedString("Recipes", comment: "Tab title recipes"), systemImage: "book")
                 }
                 ShoppingListView(
                     showPurchased: false
                 ).tabItem {
-                    Label("Shopping", systemImage: "cart")
-                }
-                .onAppear {
-                    HapticFeedbackManager.shared.generateImpactFeedback(style: .medium)
+                    Label(NSLocalizedString("Shopping", comment: "Tab title shopping"), systemImage: "cart")
                 }
                 UserProfileView().tabItem {
-                    Label("Profile", systemImage: "person.circle")
-                }
-                .onAppear {
-                    HapticFeedbackManager.shared.generateImpactFeedback(style: .medium)
+                    Label(NSLocalizedString("Profile", comment: "Tab title profile"), systemImage: "person.circle")
                 }
             }
             .onAppear {

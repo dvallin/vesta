@@ -32,7 +32,7 @@ struct CategoryManagementView: View {
                                 }
                             )
                         ) {
-                            Text("Freezable")
+                            Text(NSLocalizedString("Freezable", comment: "Category freezable toggle"))
                                 .font(.subheadline)
                         }
                         .frame(width: 120)
@@ -51,23 +51,23 @@ struct CategoryManagementView: View {
                 }
                 .onDelete(perform: deleteCategories)
             }
-            .navigationTitle("Manage Categories")
+            .navigationTitle(NSLocalizedString("Manage Categories", comment: "Manage categories title"))
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Close") {
+                    Button(NSLocalizedString("Close", comment: "Close button")) {
                         dismiss()
                     }
                 }
             }
             .alert(
-                "Edit Category",
+                NSLocalizedString("Edit Category", comment: "Edit category alert title"),
                 isPresented: $viewModel.showingEditAlert
             ) {
                 TextField(
-                    "Category name",
+                    NSLocalizedString("Category name", comment: "Category name text field"),
                     text: $viewModel.newCategoryName)
-                Button("Cancel", role: .cancel) {}
-                Button("Save") {
+                Button(NSLocalizedString("Cancel", comment: "Cancel button"), role: .cancel) {}
+                Button(NSLocalizedString("Save", comment: "Save button")) {
                     if !viewModel.newCategoryName.isEmpty,
                         let category = viewModel.categoryToEdit
                     {
@@ -76,26 +76,26 @@ struct CategoryManagementView: View {
                 }
             }
             .alert(
-                "Delete Category",
+                NSLocalizedString("Delete Category", comment: "Delete category alert title"),
                 isPresented: $viewModel.showingDeleteAlert
             ) {
-                Button("Cancel", role: .cancel) {}
-                Button("Delete", role: .destructive) {
+                Button(NSLocalizedString("Cancel", comment: "Cancel button"), role: .cancel) {}
+                Button(NSLocalizedString("Delete", comment: "Delete button"), role: .destructive) {
                     // Handle deletion from the current selection
                     if let category = viewModel.categoryToDelete {
                         viewModel.deleteCategory(category)
                     }
                 }
             } message: {
-                Text("Are you sure you want to delete this category?")
+                Text(NSLocalizedString("Are you sure you want to delete this category?", comment: "Delete category confirmation"))
             }
             .alert(
-                "Cannot Delete Category",
+                NSLocalizedString("Cannot Delete Category", comment: "Cannot delete category alert title"),
                 isPresented: $viewModel.showingCannotDeleteAlert
             ) {
-                Button("OK", role: .cancel) {}
+                Button(NSLocalizedString("OK", comment: "OK button"), role: .cancel) {}
             } message: {
-                Text("This category contains todo items and cannot be deleted.")
+                Text(NSLocalizedString("This category contains todo items and cannot be deleted.", comment: "Cannot delete category explanation"))
             }
         }
         .onAppear {

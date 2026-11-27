@@ -41,15 +41,16 @@ struct AddMealView: View {
 
                         Text(
                             recipeViewModel.searchText.isEmpty
-                                ? "No recipes yet" : "No recipes found"
+                                ? NSLocalizedString("No recipes yet", comment: "Empty recipe list title")
+                                : NSLocalizedString("No recipes found", comment: "No recipe search results")
                         )
                         .font(.title2)
                         .fontWeight(.medium)
 
                         Text(
                             recipeViewModel.searchText.isEmpty
-                                ? "Add some recipes first to create meals"
-                                : "Try adjusting your search terms or filters"
+                                ? NSLocalizedString("Add some recipes first to create meals", comment: "Empty add meal description")
+                                : NSLocalizedString("Try adjusting your search terms or filters", comment: "Add meal search empty hint")
                         )
                         .font(.subheadline)
                         .foregroundColor(.secondary)
@@ -70,11 +71,11 @@ struct AddMealView: View {
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     SearchableNavigationBar(
-                        title: "Add Meal",
+                        title: NSLocalizedString("Add Meal", comment: "Add meal screen title"),
                         searchText: $recipeViewModel.searchText,
                         isSearchActive: $isSearchActive,
                         isSearchFocused: $isSearchFocused,
-                        searchPlaceholder: "Search recipes..."
+                        searchPlaceholder: NSLocalizedString("Search recipes...", comment: "Search recipes placeholder")
                     )
                 }
             }

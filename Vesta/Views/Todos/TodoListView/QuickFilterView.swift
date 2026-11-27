@@ -15,7 +15,7 @@ struct QuickFilterView: View {
                         HapticFeedbackManager.shared.generateSelectionFeedback()
                     }) {
                         HStack {
-                            Text("Clear")
+                            Text(NSLocalizedString("Clear", comment: "Clear filters button"))
                             Image(systemName: "xmark.circle.fill")
                         }
                         .padding(.horizontal, 12)

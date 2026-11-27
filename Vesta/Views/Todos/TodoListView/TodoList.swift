@@ -32,14 +32,14 @@ struct TodoList: View {
                     Button(role: .destructive) {
                         deleteTodoItem(item)
                     } label: {
-                        Label("Delete", systemImage: "trash")
+                        Label(NSLocalizedString("Delete", comment: "Delete swipe action"), systemImage: "trash")
                     }
                     // Skip action for recurring todos
                     if item.recurrenceFrequency != nil {
                         Button {
                             skipTodoItem(item)
                         } label: {
-                            Label("Skip", systemImage: "forward.end")
+                            Label(NSLocalizedString("Skip", comment: "Skip swipe action"), systemImage: "forward.end")
                         }
                         .tint(.yellow)
                     }

@@ -73,9 +73,6 @@ struct StepInputRowView: View {
                     type: $type,
                     duration: $duration,
                     onAdd: {
-                        print(
-                            "Added: \(instruction), \(type.displayName), \(String(describing: duration))"
-                        )
                         instruction = ""
                     }
                 )

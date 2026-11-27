@@ -1,7 +1,9 @@
 import UserNotifications
+import os
 
 class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationManager()
+    private static let logger = Logger(subsystem: "com.app.Vesta", category: "NotificationManager")
 
     private override init() {
         super.init()
@@ -29,11 +31,11 @@ class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
                     .alert, .badge, .sound,
                 ])
                 if granted {
-                    print("Notification permission granted")
+                    Self.logger.info("Notification permission granted")
                 }
                 return granted
             } catch {
-                print("Notification permission error: \(error)")
+                Self.logger.error("Notification permission error: \(error.localizedDescription)")
                 return false
             }
         @unknown default:
@@ -100,7 +102,7 @@ class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             do {
                 try await UNUserNotificationCenter.current().add(request)
             } catch {
-                print("Error scheduling notification: \(error)")
+                Self.logger.error("Error scheduling notification: \(error.localizedDescription)")
             }
         }
     }

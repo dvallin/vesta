@@ -165,7 +165,7 @@ import SwiftUI
             Task { await syncService?.pushLocalChanges() }
 
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .success)
-            dismiss!()
+            dismiss?()
         } catch {
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .error)
             validationMessage = String(
@@ -190,12 +190,12 @@ import SwiftUI
         if isDirty {
             showingDiscardAlert = true
         } else {
-            dismiss!()
+            dismiss?()
         }
     }
 
     @MainActor
     func discard() {
-        dismiss!()
+        dismiss?()
     }
 }

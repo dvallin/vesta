@@ -46,17 +46,17 @@ This document tracks the technical debt, data-sync improvements, and polish item
 
 ---
 
-## 3. Code Quality, Performance & UI Polish
+## 3. [COMPLETED] Code Quality, Performance & UI Polish
 
-1. **Gate `MigrationManager.validateRelationshipIntegrity` Behind `#if DEBUG`**
-   - `MigrationManager.swift` performs 4 full-table fetches on the main actor on every `VestaMainPage.onAppear` and only `print()`s warnings. Gate behind `#if DEBUG` and switch to `os.Logger`.
-2. **Replace Remaining `print()` Statements with `os.Logger`**
-   - Clean up `print()` calls in `MigrationManager.swift`, `NotificationManager.swift`, `FloatingAddButton.swift`, `AutocompleteSelector.swift`, `CategoryManagementViewModel.swift`, and `NextMealView.swift`.
-3. **Remove Unused Root Image Assets from App Bundle**
-   - Move or remove `Vesta/appstore.png` and `Vesta/playstore.png` so Xcode's synchronized root group does not bundle them into the production `.app`.
-4. **Localization Completeness**
-   - Add `NSLocalizedString` / `String(localized:)` keys to newer views (`TrashBinView.swift`, `RecipeListView.swift`, `AddMealView.swift`, `LoginView.swift`) and update `Localizable.xcstrings`.
-5. **UI & Swift Hygiene**
-   - Avoid firing tab-switch haptic feedback on initial app launch in `VestaMainPage.swift`.
-   - Replace deprecated `ActionSheet` in `TrashBinView.swift` with `.confirmationDialog`.
-   - Replace force-unwraps (`modelContext!`, `dismiss!`) in ViewModels with safe unwrapping.
+1. **[COMPLETED] Gate `MigrationManager.validateRelationshipIntegrity` Behind `#if DEBUG`**
+   - `MigrationManager.swift` now gates full-table relationship integrity validation behind `#if DEBUG` and uses `os.Logger` for all logs.
+2. **[COMPLETED] Replace Remaining `print()` Statements with `os.Logger`**
+   - Replaced `print()` calls in `MigrationManager.swift`, `NotificationManager.swift`, `CategoryManagementViewModel.swift` with `os.Logger`, and removed unnecessary `print()` calls from preview blocks.
+3. **[COMPLETED] Remove Unused Root Image Assets from App Bundle**
+   - Moved `Vesta/appstore.png` and `Vesta/playstore.png` into `Vesta/Preview Content/Unused Assets/` so they are excluded from the production app bundle.
+4. **[COMPLETED] Localization Completeness**
+   - Added `NSLocalizedString` keys to `TrashBinView.swift`, `RecipeListView.swift`, `AddMealView.swift`, `CategoryManagementView.swift`, and `TodoList` views, and programmatically updated `Localizable.xcstrings` with all required English strings (including proper positional `%1$@` / `%2$d` format specifiers for multi-argument format strings).
+5. **[COMPLETED] UI & Swift Hygiene**
+   - Removed `.onAppear` haptic feedback triggers on initial app launch from `VestaMainPage.swift` tab items.
+   - Replaced deprecated `ActionSheet` in `TrashBinView.swift` with `.confirmationDialog`.
+   - Replaced force-unwraps (`modelContext!`, `dismiss!`) in `TodoListViewModel`, `ShoppingListViewModel`, `TodoItemDetailViewModel`, and `AddTodoItemViewModel` with safe unwrapping.

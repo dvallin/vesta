@@ -29,17 +29,13 @@ struct FloatingAddButton: View {
         Color.gray.opacity(0.1)
             .ignoresSafeArea()
 
-        FloatingAddButton {
-            print("Add button tapped")
-        }
+        FloatingAddButton {}
     }
 }
 
 #Preview("Button Only") {
-    FloatingAddButton {
-        print("Add button tapped")
-    }
-    .padding()
+    FloatingAddButton {}
+        .padding()
 }
 
 #Preview("Dark Mode") {
@@ -47,9 +43,7 @@ struct FloatingAddButton: View {
         Color.gray.opacity(0.1)
             .ignoresSafeArea()
 
-        FloatingAddButton {
-            print("Add button tapped")
-        }
+        FloatingAddButton {}
     }
     .preferredColorScheme(.dark)
 }

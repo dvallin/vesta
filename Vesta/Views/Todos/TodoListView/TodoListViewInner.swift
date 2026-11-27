@@ -35,7 +35,7 @@ struct TodoListViewInner: View {
                     searchText: $viewModel.searchText,
                     isSearchActive: $isSearchActive,
                     isSearchFocused: $isSearchFocused,
-                    searchPlaceholder: "Search todos..."
+                    searchPlaceholder: NSLocalizedString("Search todos...", comment: "Search todos placeholder")
                 )
             }
 
@@ -44,7 +44,7 @@ struct TodoListViewInner: View {
                     Button(action: {
                         viewModel.isPresentingCategoryManagementView = true
                     }) {
-                        Label("Manage Categories", systemImage: "folder")
+                        Label(NSLocalizedString("Manage Categories", comment: "Manage categories button"), systemImage: "folder")
                     }
                     .transition(.scale.combined(with: .opacity))
                 }

@@ -28,8 +28,9 @@ import SwiftUI
     }
 
     func saveContext() -> Bool {
+        guard let modelContext = modelContext else { return false }
         do {
-            try modelContext!.save()
+            try modelContext.save()
             return true
         } catch {
             return false

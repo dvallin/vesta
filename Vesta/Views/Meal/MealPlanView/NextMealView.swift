@@ -48,8 +48,6 @@ struct NextMealView: View {
                 mealType: .dinner,
                 owner: user
             )
-        ) {
-            print("Meal selected")
-        }
+        ) {}
     }
 }

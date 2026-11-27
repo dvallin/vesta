@@ -1,11 +1,15 @@
 import SwiftData
 import SwiftUI
 import UserNotifications
+import os
 
 struct MigrationManager {
+    private static let logger = Logger(subsystem: "com.app.Vesta", category: "MigrationManager")
 
     static func migrate(in context: ModelContext, currentUser: User) {
-        validateRelationshipIntegrity(in: context)
+        #if DEBUG
+            validateRelationshipIntegrity(in: context)
+        #endif
         refreshAllNotifications(in: context)
     }
 
@@ -22,21 +26,22 @@ struct MigrationManager {
                 // Maintenance path: never trigger the permission prompt here.
                 NotificationManager.shared.scheduleNotification(for: item, promptIfNeeded: false)
             }
-            print("🔔 Refreshed notifications for \(todoItems.count) active todo items")
+            logger.info("Refreshed notifications for \(todoItems.count) active todo items")
         } catch {
-            print("Error refreshing notifications: \(error)")
+            logger.error("Error refreshing notifications: \(error.localizedDescription)")
         }
     }
 
+    #if DEBUG
     static func validateRelationshipIntegrity(in context: ModelContext) {
-        print("🔍 Starting relationship integrity validation...")
+        logger.debug("Starting relationship integrity validation...")
 
         validateTodoItemRelationships(in: context)
         validateMealRelationships(in: context)
         validateShoppingListItemRelationships(in: context)
         validateRecipeRelationships(in: context)
 
-        print("✅ Relationship integrity validation completed")
+        logger.debug("Relationship integrity validation completed")
     }
 
     static func validateTodoItemRelationships(in context: ModelContext) {
@@ -47,20 +52,20 @@ struct MigrationManager {
             for todoItem in todoItems {
                 if let meal = todoItem.meal {
                     if meal.todoItem != todoItem {
-                        print("⚠️ Meal \(meal.uid) has incorrect todoItem back-reference")
+                        logger.warning("Meal \(meal.uid) has incorrect todoItem back-reference")
                     }
                 }
                 if let shoppingListItem = todoItem.shoppingListItem {
                     if shoppingListItem.todoItem != todoItem {
-                        print(
-                            "⚠️ ShoppingListItem \(shoppingListItem.uid) has incorrect todoItem back-reference"
+                        logger.warning(
+                            "ShoppingListItem \(shoppingListItem.uid) has incorrect todoItem back-reference"
                         )
                     }
                 }
             }
 
         } catch {
-            print("Error validating TodoItem relationships: \(error)")
+            logger.error("Error validating TodoItem relationships: \(error.localizedDescription)")
         }
     }
 
@@ -72,28 +77,27 @@ struct MigrationManager {
             for meal in meals {
                 if let todoItem = meal.todoItem {
                     if todoItem.meal != meal {
-                        print(
-                            "⚠️ TodoItem \(todoItem.uid) has incorrect meal back-reference")
+                        logger.warning("TodoItem \(todoItem.uid) has incorrect meal back-reference")
                     }
                 }
                 if let recipe = meal.recipe {
                     if !recipe.meals.contains(where: { $0 === meal }) {
-                        print(
-                            "⚠️ Recipe \(recipe.uid) doesn't contain meal \(meal.uid) in its meals array"
+                        logger.warning(
+                            "Recipe \(recipe.uid) doesn't contain meal \(meal.uid) in its meals array"
                         )
                     }
                 }
                 for shoppingListItem in meal.shoppingListItems {
                     if !shoppingListItem.meals.contains(where: { $0 === meal }) {
-                        print(
-                            "⚠️ ShoppingListItem \(shoppingListItem.uid) doesn't contain meal \(meal.uid)"
+                        logger.warning(
+                            "ShoppingListItem \(shoppingListItem.uid) doesn't contain meal \(meal.uid)"
                         )
                     }
                 }
             }
 
         } catch {
-            print("Error validating Meal relationships: \(error)")
+            logger.error("Error validating Meal relationships: \(error.localizedDescription)")
         }
     }
 
@@ -105,23 +109,23 @@ struct MigrationManager {
             for shoppingListItem in shoppingListItems {
                 if let todoItem = shoppingListItem.todoItem {
                     if todoItem.shoppingListItem != shoppingListItem {
-                        print(
-                            "⚠️ TodoItem \(todoItem.uid) has incorrect shoppingListItem back-reference"
+                        logger.warning(
+                            "TodoItem \(todoItem.uid) has incorrect shoppingListItem back-reference"
                         )
                     }
                 }
 
                 for meal in shoppingListItem.meals {
                     if !meal.shoppingListItems.contains(where: { $0 === shoppingListItem }) {
-                        print(
-                            "⚠️ Meal \(meal.uid) doesn't contain shoppingListItem \(shoppingListItem.uid)"
+                        logger.warning(
+                            "Meal \(meal.uid) doesn't contain shoppingListItem \(shoppingListItem.uid)"
                         )
                     }
                 }
             }
 
         } catch {
-            print("Error validating ShoppingListItem relationships: \(error)")
+            logger.error("Error validating ShoppingListItem relationships: \(error.localizedDescription)")
         }
     }
 
@@ -133,26 +137,27 @@ struct MigrationManager {
             for recipe in recipes {
                 for meal in recipe.meals {
                     if meal.recipe != recipe {
-                        print("⚠️ Meal \(meal.uid) has incorrect recipe back-reference")
+                        logger.warning("Meal \(meal.uid) has incorrect recipe back-reference")
                     }
                 }
                 for ingredient in recipe.ingredients {
                     if ingredient.recipe != recipe {
-                        print(
-                            "⚠️ Ingredient \(ingredient.name) has incorrect recipe back-reference"
+                        logger.warning(
+                            "Ingredient \(ingredient.name) has incorrect recipe back-reference"
                         )
                     }
                 }
                 for step in recipe.steps {
                     if step.recipe != recipe {
-                        print(
-                            "⚠️ RecipeStep \(step.instruction) has incorrect recipe back-reference"
+                        logger.warning(
+                            "RecipeStep \(step.instruction) has incorrect recipe back-reference"
                         )
                     }
                 }
             }
         } catch {
-            print("Error validating Recipe relationships: \(error)")
+            logger.error("Error validating Recipe relationships: \(error.localizedDescription)")
         }
     }
+    #endif
 }

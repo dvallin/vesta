@@ -1,11 +1,13 @@
 import Foundation
 import SwiftData
 import SwiftUI
+import os
 
 @Observable class CategoryManagementViewModel {
     var modelContext: ModelContext?
     private var auth: UserAuthService?
     private var syncService: SyncService?
+    private let logger = Logger(subsystem: "com.app.Vesta", category: "CategoryManagement")
 
     // UI State
     var categoryToEdit: TodoItemCategory?
@@ -83,7 +85,7 @@ import SwiftUI
             Task { await syncService?.pushLocalChanges() }
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .success)
         } catch {
-            print("Failed to save context: \(error)")
+            logger.error("Failed to save context: \(error.localizedDescription)")
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .error)
         }
     }

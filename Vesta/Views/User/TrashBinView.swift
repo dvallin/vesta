@@ -82,7 +82,7 @@ struct TrashBinView: View {
                         HStack {
                             ProgressView()
                                 .scaleEffect(0.8)
-                            Text("Loading trash bin...")
+                            Text(NSLocalizedString("Loading trash bin...", comment: "Loading trash bin message"))
                                 .foregroundColor(.secondary)
                         }
                         .padding(.vertical, 8)
@@ -93,26 +93,26 @@ struct TrashBinView: View {
                 }
 
                 if let lastResult = lastCleanupResult {
-                    Section("Last Cleanup Result") {
+                    Section(NSLocalizedString("Last Cleanup Result", comment: "Last cleanup section header")) {
                         HStack {
                             Image(
                                 systemName: lastResult > 0
                                     ? "checkmark.circle.fill" : "info.circle.fill"
                             )
                             .foregroundColor(lastResult > 0 ? .green : .blue)
-                            Text("Deleted \(lastResult) items")
+                            Text(String(format: NSLocalizedString("Deleted %d items", comment: "Cleanup deleted items count"), lastResult))
                                 .foregroundColor(.secondary)
                         }
                         .padding(.vertical, 4)
                     }
                 }
             }
-            .navigationTitle("Trash Bin")
+            .navigationTitle(NSLocalizedString("Trash Bin", comment: "Trash bin screen title"))
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     if !softDeletedItems.isEmpty && !selectedItems.isEmpty {
-                        Button("Actions") {
+                        Button(NSLocalizedString("Actions", comment: "Bulk actions button")) {
                             showingBulkActions = true
                         }
                     }
@@ -124,11 +124,11 @@ struct TrashBinView: View {
             .onAppear {
                 // Data is now reactive through @Query - no manual refresh needed
             }
-            .alert("Cleanup Completed", isPresented: $showingCleanupAlert) {
-                Button("OK") {}
+            .alert(NSLocalizedString("Cleanup Completed", comment: "Cleanup completed alert title"), isPresented: $showingCleanupAlert) {
+                Button(NSLocalizedString("OK", comment: "OK button")) {}
             } message: {
                 if let result = lastCleanupResult {
-                    Text("Successfully cleaned up \(result) items.")
+                    Text(String(format: NSLocalizedString("Successfully cleaned up %d items.", comment: "Cleanup success message"), result))
                 }
             }
             .sheet(isPresented: $showingCustomThresholdSheet) {
@@ -137,26 +137,37 @@ struct TrashBinView: View {
                     onPerformCleanup: performCustomCleanup
                 )
             }
-            .actionSheet(isPresented: $showingBulkActions) {
-                ActionSheet(
-                    title: Text("Bulk Actions"),
-                    message: Text("Selected \(selectedItems.count) items"),
-                    buttons: [
-                        .destructive(Text("Delete Selected")) {
-                            performBulkDelete()
-                        },
-                        .default(Text("Restore Selected")) {
-                            performBulkRestore()
-                        },
-                        .cancel(),
-                    ]
-                )
+            .confirmationDialog(
+                NSLocalizedString("Bulk Actions", comment: "Bulk actions dialog title"),
+                isPresented: $showingBulkActions,
+                titleVisibility: .visible
+            ) {
+                Button(
+                    String(
+                        format: NSLocalizedString("Delete %d Selected", comment: "Delete selected items"),
+                        selectedItems.count
+                    ),
+                    role: .destructive
+                ) {
+                    performBulkDelete()
+                }
+                Button(
+                    String(
+                        format: NSLocalizedString("Restore %d Selected", comment: "Restore selected items"),
+                        selectedItems.count
+                    )
+                ) {
+                    performBulkRestore()
+                }
+                Button(NSLocalizedString("Cancel", comment: "Cancel button"), role: .cancel) {}
+            } message: {
+                Text(String(format: NSLocalizedString("Selected %d items", comment: "Selected items count"), selectedItems.count))
             }
-            .alert("Bulk Operation Completed", isPresented: $showingBulkResultAlert) {
-                Button("OK") {}
+            .alert(NSLocalizedString("Bulk Operation Completed", comment: "Bulk operation completed alert title"), isPresented: $showingBulkResultAlert) {
+                Button(NSLocalizedString("OK", comment: "OK button")) {}
             } message: {
                 if let (count, operation) = bulkOperationResult {
-                    Text("Successfully \(operation) \(count) items.")
+                    Text(String(format: NSLocalizedString("Successfully %@ %d items.", comment: "Bulk operation success"), operation, count))
                 }
             }
         }
@@ -171,10 +182,10 @@ struct TrashBinView: View {
                         .foregroundColor(.secondary)
 
                     VStack(spacing: 4) {
-                        Text("Trash bin is empty")
+                        Text(NSLocalizedString("Trash bin is empty", comment: "Trash bin empty title"))
                             .font(.headline)
                             .foregroundColor(.secondary)
-                        Text("Deleted items will appear here")
+                        Text(NSLocalizedString("Deleted items will appear here", comment: "Trash bin empty description"))
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -191,10 +202,10 @@ struct TrashBinView: View {
         } header: {
             if !softDeletedItems.isEmpty {
                 HStack {
-                    Text("Deleted Items (\(softDeletedItems.count))")
+                    Text(String(format: NSLocalizedString("Deleted Items (%d)", comment: "Deleted items section header"), softDeletedItems.count))
                     Spacer()
                     if !selectedItems.isEmpty {
-                        Text("\(selectedItems.count) selected")
+                        Text(String(format: NSLocalizedString("%d selected", comment: "Selected items count short"), selectedItems.count))
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -204,7 +215,7 @@ struct TrashBinView: View {
     }
 
     private func trashGroupSection(entityType: String, items: [SoftDeletedItem]) -> some View {
-        Section(entityType) {
+        Section(NSLocalizedString(entityType, comment: "Entity type section header")) {
             ForEach(items) { item in
                 TrashItemRow(
                     item: item,
@@ -216,22 +227,22 @@ struct TrashBinView: View {
     }
 
     private var informationSection: some View {
-        Section("Information") {
+        Section(NSLocalizedString("Information", comment: "Trash bin information section")) {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Trash Bin")
+                    Text(NSLocalizedString("Trash Bin", comment: "Trash bin info header"))
                         .font(.headline)
                     Text(
-                        "Deleted items are moved here and kept for 30 days before being permanently removed. Cleanup happens automatically once a day."
+                        NSLocalizedString("Deleted items are moved here and kept for 30 days before being permanently removed. Cleanup happens automatically once a day.", comment: "Trash bin retention info")
                     )
                     .font(.caption)
                     .foregroundColor(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Completed Item Cleanup")
+                    Text(NSLocalizedString("Completed Item Cleanup", comment: "Completed cleanup info header"))
                         .font(.headline)
                     Text(
-                        "Completed items are automatically moved to the trash bin after 90 days."
+                        NSLocalizedString("Completed items are automatically moved to the trash bin after 90 days.", comment: "Completed cleanup retention info")
                     )
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -245,15 +256,15 @@ struct TrashBinView: View {
         Dictionary(grouping: softDeletedItems) { item in
             switch item.entityType {
             case "Meal":
-                return "Meals"
+                return NSLocalizedString("Meals", comment: "Trash bin group meals")
             case "Recipe":
-                return "Recipes"
+                return NSLocalizedString("Recipes", comment: "Trash bin group recipes")
             case "TodoItem":
-                return "Todo Items"
+                return NSLocalizedString("Todo Items", comment: "Trash bin group todo items")
             case "ShoppingListItem":
-                return "Shopping Items"
+                return NSLocalizedString("Shopping Items", comment: "Trash bin group shopping items")
             case "User":
-                return "Users"
+                return NSLocalizedString("Users", comment: "Trash bin group users")
             default:
                 return item.entityType
             }
@@ -362,14 +373,14 @@ struct TrashItemRow: View {
                     .lineLimit(1)
 
                 HStack {
-                    Text("Deleted \(formatDeletedDate(item.deletedAt))")
+                    Text(String(format: NSLocalizedString("Deleted %@", comment: "Deleted at relative date"), formatDeletedDate(item.deletedAt)))
                         .font(.caption)
                         .foregroundColor(.secondary)
 
                     Spacer()
 
                     if item.isEligibleForCleanup {
-                        Text("Ready for cleanup")
+                        Text(NSLocalizedString("Ready for cleanup", comment: "Eligible for cleanup badge"))
                             .font(.caption)
                             .foregroundColor(.red)
                             .padding(.horizontal, 8)
@@ -377,7 +388,7 @@ struct TrashItemRow: View {
                             .background(Color.red.opacity(0.1))
                             .cornerRadius(4)
                     } else {
-                        Text("\(item.daysUntilCleanup) days left")
+                        Text(String(format: NSLocalizedString("%d days left", comment: "Days until cleanup"), item.daysUntilCleanup))
                             .font(.caption)
                             .foregroundColor(.blue)
                             .padding(.horizontal, 8)
@@ -417,11 +428,11 @@ struct CustomCleanupSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Threshold") {
+                Section(NSLocalizedString("Threshold", comment: "Cleanup threshold section")) {
                     HStack {
-                        Text("Days:")
+                        Text(NSLocalizedString("Days:", comment: "Cleanup threshold days label"))
                         Spacer()
-                        TextField("Days", value: $thresholdDays, format: .number)
+                        TextField(NSLocalizedString("Days", comment: "Days text field"), value: $thresholdDays, format: .number)
                             .textFieldStyle(RoundedBorderTextFieldStyle())
                             .frame(width: 80)
                             .onChange(of: thresholdDays) { _, _ in
@@ -430,18 +441,18 @@ struct CustomCleanupSheet: View {
                     }
 
                     Text(
-                        "Items deleted more than \(thresholdDays) days ago will be permanently removed."
+                        String(format: NSLocalizedString("Items deleted more than %d days ago will be permanently removed.", comment: "Custom cleanup threshold explanation"), thresholdDays)
                     )
                     .font(.caption)
                     .foregroundColor(.secondary)
                 }
 
-                Section("Preview") {
+                Section(NSLocalizedString("Preview", comment: "Cleanup preview section")) {
                     if isLoadingPreview {
                         HStack {
                             ProgressView()
                                 .scaleEffect(0.8)
-                            Text("Calculating...")
+                            Text(NSLocalizedString("Calculating...", comment: "Calculating cleanup preview"))
                                 .foregroundColor(.secondary)
                         }
                     } else {
@@ -449,13 +460,13 @@ struct CustomCleanupSheet: View {
                         let remainingItems = previewItems.filter { !$0.isEligibleForCleanup }
 
                         if eligibleItems.isEmpty && remainingItems.isEmpty {
-                            Text("No deleted items found")
+                            Text(NSLocalizedString("No deleted items found", comment: "No deleted items message"))
                                 .foregroundColor(.secondary)
                         } else {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("Will be deleted: \(eligibleItems.count) items")
+                                Text(String(format: NSLocalizedString("Will be deleted: %d items", comment: "Will be deleted count"), eligibleItems.count))
                                     .foregroundColor(.red)
-                                Text("Will remain: \(remainingItems.count) items")
+                                Text(String(format: NSLocalizedString("Will remain: %d items", comment: "Will remain count"), remainingItems.count))
                                     .foregroundColor(.blue)
                             }
                             .padding(.vertical, 4)
@@ -463,16 +474,16 @@ struct CustomCleanupSheet: View {
                     }
                 }
             }
-            .navigationTitle("Custom Cleanup")
+            .navigationTitle(NSLocalizedString("Custom Cleanup", comment: "Custom cleanup title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Cancel") {
+                    Button(NSLocalizedString("Cancel", comment: "Cancel button")) {
                         dismiss()
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Cleanup") {
+                    Button(NSLocalizedString("Cleanup", comment: "Cleanup button")) {
                         onPerformCleanup()
                     }
                     .disabled(isLoading || previewItems.filter { $0.isEligibleForCleanup }.isEmpty)
