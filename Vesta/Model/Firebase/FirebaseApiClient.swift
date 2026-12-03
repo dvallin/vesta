@@ -7,6 +7,16 @@ class FirebaseAPIClient {
     let db = Firestore.firestore()
     let logger = Logger(subsystem: "com.app.Vesta", category: "Synchronization")
     var listeners: [String: ListenerRegistration] = [:]
+
+    /// Listener key → (document id → entity type), used to attribute removals.
+    ///
+    /// Firestore does not include a removed document's fields in the change, so when a
+    /// document leaves a snapshot's result set the only way to know what it was is to have
+    /// remembered it while it was still visible. Keyed per listener so two subscriptions
+    /// cannot disagree about the same document id.
+    ///
+    /// See `FirebaseAPIClient.partition(_:listenerKey:scope:requireShared:)`.
+    var knownEntityTypesByListener: [String: [String: String]] = [:]
     
     func sanitizeDTO(_ dto: [String: Any]) -> [String: Any] {
         var result: [String: Any] = [:]

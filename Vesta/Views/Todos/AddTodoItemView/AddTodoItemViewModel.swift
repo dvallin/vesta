@@ -54,6 +54,13 @@ import SwiftUI
             showingValidationAlert = true
             return
         }
+        guard TodoItem.isValidRecurrenceInterval(recurrenceInterval) else {
+            validationMessage = NSLocalizedString(
+                "Repeat interval must be at least 1",
+                comment: "Validation error for invalid recurrence interval")
+            showingValidationAlert = true
+            return
+        }
         guard modelContext != nil else {
             validationMessage = NSLocalizedString(
                 "Environment not configured",
@@ -62,6 +69,7 @@ import SwiftUI
             return
         }
         guard let currentUser = auth?.currentUser else { return }
+        guard let modelContext = modelContext else { return }
 
         isSaving = true
         do {
@@ -76,16 +84,16 @@ import SwiftUI
                 owner: currentUser
             )
 
-            modelContext!.insert(todoItem)
+            modelContext.insert(todoItem)
 
             NotificationManager.shared.scheduleNotification(for: todoItem)
 
-            try modelContext!.save()
+            try modelContext.save()
 
-            _ = syncService?.pushLocalChanges()
+            Task { await syncService?.pushLocalChanges() }
 
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .success)
-            dismiss!()
+            dismiss?()
         } catch {
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .error)
             validationMessage = String(
@@ -110,12 +118,12 @@ import SwiftUI
         if !title.isEmpty || !details.isEmpty {
             showingDiscardAlert = true
         } else {
-            dismiss!()
+            dismiss?()
         }
     }
 
     @MainActor
     func discard() {
-        dismiss!()
+        dismiss?()
     }
 }

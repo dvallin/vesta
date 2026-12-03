@@ -25,6 +25,9 @@ class Meal: SyncableEntity {
 
     var scalingFactor: Double
     var mealType: MealType
+    
+    /// Denormalized recipe title for display when recipe is deleted
+    var cachedRecipeTitle: String?
 
     @Relationship(deleteRule: .noAction)
     var owner: User?
@@ -34,6 +37,8 @@ class Meal: SyncableEntity {
 
     var deletedAt: Date? = nil
     var expireAt: Date? = nil
+    var lastDirtiedAt: Date? = nil
+    var localRevision: Int = 0
 
     @Relationship(deleteRule: .nullify, inverse: \TodoItem.meal)
     var todoItem: TodoItem?
@@ -63,9 +68,18 @@ class Meal: SyncableEntity {
         self.todoItem = todoItem
         self.recipe = recipe
         self.mealType = mealType
+        self.cachedRecipeTitle = recipe?.title
         self.shoppingListItems = []
         self.owner = owner
+        self.isShared = owner?.shareMeals ?? false
         self.dirty = true
+    }
+    
+    /// Helper to update recipe and cache title
+    func setRecipe(_ newRecipe: Recipe?, currentUser: User) {
+        self.recipe = newRecipe
+        self.cachedRecipeTitle = newRecipe?.title
+        self.markAsDirty()
     }
 
     func updateTodoItemDueDate(for mealType: MealType, on date: Date? = nil, currentUser: User) {

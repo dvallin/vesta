@@ -23,6 +23,7 @@ enum RecipeSortOption: String, CaseIterable, Identifiable {
 
 struct RecipeListView: View {
     @EnvironmentObject private var auth: UserAuthService
+    @EnvironmentObject private var syncService: SyncService
     @Environment(\.modelContext) private var modelContext
     @Query<Recipe>(
         filter: #Predicate { recipe in recipe.deletedAt == nil },
@@ -50,22 +51,24 @@ struct RecipeListView: View {
                             .foregroundColor(.secondary)
 
                             Text(
-                                viewModel.searchText.isEmpty ? "No recipes yet" : "No recipes found"
+                                viewModel.searchText.isEmpty
+                                    ? NSLocalizedString("No recipes yet", comment: "Empty recipe list title")
+                                    : NSLocalizedString("No recipes found", comment: "No recipe search results")
                             )
                             .font(.title2)
                             .fontWeight(.medium)
 
                             Text(
                                 viewModel.searchText.isEmpty
-                                    ? "Start building your recipe collection"
-                                    : "Try adjusting your search terms"
+                                    ? NSLocalizedString("Start building your recipe collection", comment: "Empty recipe list description")
+                                    : NSLocalizedString("Try adjusting your search terms", comment: "Recipe search empty state hint")
                             )
                             .font(.subheadline)
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
 
                             if viewModel.searchText.isEmpty {
-                                Button("Add Your First Recipe") {
+                                Button(NSLocalizedString("Add Your First Recipe", comment: "Add first recipe button")) {
                                     viewModel.isPresentingAddRecipeView = true
                                 }
                                 .buttonStyle(.borderedProminent)
@@ -89,11 +92,11 @@ struct RecipeListView: View {
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     SearchableNavigationBar(
-                        title: "Recipes",
+                        title: NSLocalizedString("Recipes", comment: "Recipes screen title"),
                         searchText: $viewModel.searchText,
                         isSearchActive: $isSearchActive,
                         isSearchFocused: $isSearchFocused,
-                        searchPlaceholder: "Search recipes..."
+                        searchPlaceholder: NSLocalizedString("Search recipes...", comment: "Search recipes placeholder")
                     )
                 }
 
@@ -116,7 +119,7 @@ struct RecipeListView: View {
                                 }
                             }
                         } label: {
-                            Label("Sort", systemImage: "arrow.up.arrow.down.circle")
+                            Label(NSLocalizedString("Sort", comment: "Sort menu button"), systemImage: "arrow.up.arrow.down.circle")
                         }
                         .labelStyle(IconOnlyLabelStyle())
                         .transition(.scale.combined(with: .opacity))
@@ -128,7 +131,7 @@ struct RecipeListView: View {
             AddRecipeView()
         }
         .onAppear {
-            viewModel.configureContext(modelContext, auth)
+            viewModel.configureContext(modelContext, auth, syncService: syncService)
         }
     }
 

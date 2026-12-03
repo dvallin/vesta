@@ -3,6 +3,7 @@ import SwiftUI
 
 struct RecipeGenerationView: View {
     @EnvironmentObject private var auth: UserAuthService
+    @EnvironmentObject private var syncService: SyncService
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
 
@@ -48,7 +49,7 @@ struct RecipeGenerationView: View {
                 Text(viewModel.errorMessage ?? "")
             }
             .onAppear {
-                viewModel.configureEnvironment(modelContext, dismiss, auth)
+                viewModel.configureEnvironment(modelContext, dismiss, auth, syncService: syncService)
             }
         }
     }

@@ -226,7 +226,7 @@ struct AutocompleteSelector: View {
                         }
                     },
                     onItemSelected: { item in
-                        print("Selected item: \(item)")
+                        selectedItem = item
                     }
                 )
             }
@@ -266,7 +266,7 @@ struct AutocompleteSelector: View {
                         }
                     },
                     onItemSelected: { item in
-                        print("Selected item: \(item)")
+                        selectedItem = item
                     }
                 )
             }
@@ -310,7 +310,7 @@ struct AutocompleteSelector: View {
                         }
                     },
                     onItemSelected: { item in
-                        print("Selected item: \(item)")
+                        selectedItem = item
                     }
                 )
             }

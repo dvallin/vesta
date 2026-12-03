@@ -48,89 +48,34 @@ class ShoppingListItemEntityProcessor: BaseEntityProcessor, EntityProcessor {
                     name: name,
                     quantity: nil,  // Will be updated from data
                     unit: nil,  // Will be updated from data
-                    todoItem: nil,  // Will be updated based on references
-                    owner: nil  // Will be updated based on references
+                    todoItem: nil,  // Will be reconciled below
+                    owner: nil  // Will be reconciled below
                 )
                 shoppingListItem.uid = uid
                 modelContext.insert(shoppingListItem)
+                // Built from a remote document, not from a local edit: nothing to push back.
+                shoppingListItem.markAsCreatedFromRemote(revision: SyncConflictResolution.revision(of: data))
                 self.logger.debug("Created new ShoppingListItem with UID: \(uid), name: \(name)")
             }
 
             // Update properties
-            shoppingListItem.update(from: data)
-            self.logger.debug("Updated properties for ShoppingListItem: \(uid)")
-
-            // Update owner if available
-            if let ownerId = data["ownerId"] as? String {
-                if ownerId != shoppingListItem.owner?.uid {
-                    if let owner = try? users.fetchUnique(withUID: ownerId) {
-                        shoppingListItem.owner = owner
-                        self.logger.debug("Set owner \(ownerId) for ShoppingListItem: \(uid)")
-                    } else {
-                        self.logger.debug(
-                            "Failed to find owner with UID \(ownerId) for ShoppingListItem: \(uid)")
-                    }
-                }
-            } else if shoppingListItem.owner != nil {
-                self.logger.debug("Removing owner from ShoppingListItem: \(uid)")
-                shoppingListItem.owner = nil
+            let decision = shoppingListItem.applyIfNewer(data)
+            if decision == .ignore {
+                self.logger.debug("Ignoring stale ShoppingListItem document: \(uid)")
+                continue
             }
 
-            // Process todoItem reference if available
-            if let todoItemUID = data["todoItemId"] as? String {
-                if todoItemUID != shoppingListItem.todoItem?.uid {
-                    if let todoItem = try? todoItems.fetchUnique(withUID: todoItemUID) {
-                        shoppingListItem.todoItem = todoItem
-                        self.logger.debug(
-                            "Set todoItem \(todoItemUID) for ShoppingListItem: \(uid)")
-                    } else {
-                        self.logger.debug(
-                            "Failed to find todoItem with UID \(todoItemUID) for ShoppingListItem: \(uid)"
-                        )
-                    }
-                }
-            } else if shoppingListItem.todoItem != nil {
-                self.logger.debug("Removing todoItem from ShoppingListItem: \(uid)")
-                shoppingListItem.todoItem = nil
-            }
+            // Reconcile relationships
+            reconcileRef(\.owner, of: shoppingListItem, from: data, key: "ownerId", fetch: users.fetchUnique)
+            reconcileRef(
+                \.todoItem, of: shoppingListItem, from: data, key: "todoItemId",
+                fetch: todoItems.fetchUnique)
+            reconcileMany(
+                \.meals, of: shoppingListItem, from: data, key: "mealIds",
+                fetchMany: meals.fetchMany)
 
-            // Process meal references
-            if let mealIds = data["mealIds"] as? [String], !mealIds.isEmpty {
-                self.logger.debug(
-                    "Processing \(mealIds.count) meal references for ShoppingListItem: \(uid)")
-
-                let currentMealIds = Set(shoppingListItem.meals.compactMap { $0.uid })
-                let newMealIds = Set(mealIds).subtracting(currentMealIds)
-
-                if !newMealIds.isEmpty {
-                    if let newMeals = try? meals.fetchMany(withUIDs: Array(newMealIds)) {
-                        shoppingListItem.meals.append(contentsOf: newMeals)
-                        self.logger.debug(
-                            "Added \(newMeals.count) new meals to ShoppingListItem: \(uid)")
-                    } else {
-                        self.logger.debug(
-                            "Failed to find any of the \(newMealIds.count) new meals for ShoppingListItem: \(uid)"
-                        )
-                    }
-                }
-
-                // Remove meals that are no longer associated with this shopping list item
-                let initialCount = shoppingListItem.meals.count
-                shoppingListItem.meals.removeAll { meal in
-                    return !mealIds.contains(meal.uid)
-                }
-                let removedCount = initialCount - shoppingListItem.meals.count
-                if removedCount > 0 {
-                    self.logger.debug("Removed \(removedCount) meals from ShoppingListItem: \(uid)")
-                }
-            } else if !shoppingListItem.meals.isEmpty {
-                self.logger.debug(
-                    "Clearing all \(shoppingListItem.meals.count) meals from ShoppingListItem: \(uid)"
-                )
-                shoppingListItem.meals.removeAll()
-            }
-
-            shoppingListItem.markAsSynced()
+            // The pending state is deliberately NOT cleared here. Only the push that
+            // carried a revision may acknowledge it — see `SyncConflictResolution`.
             self.logger.debug("Successfully processed ShoppingListItem: \(uid)")
         }
     }

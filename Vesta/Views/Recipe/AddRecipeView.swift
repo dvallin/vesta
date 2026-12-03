@@ -17,6 +17,7 @@ struct TempStep: Identifiable {
 
 struct AddRecipeView: View {
     @EnvironmentObject private var auth: UserAuthService
+    @EnvironmentObject private var syncService: SyncService
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -433,6 +434,7 @@ struct AddRecipeView: View {
 
             modelContext.insert(newRecipe)
             try modelContext.save()
+            Task { await syncService.pushLocalChanges() }
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .success)
             dismiss()
         } catch {

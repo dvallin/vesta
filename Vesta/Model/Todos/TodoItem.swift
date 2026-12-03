@@ -80,6 +80,8 @@ class TodoItem: SyncableEntity {
 
     var deletedAt: Date? = nil
     var expireAt: Date? = nil
+    var lastDirtiedAt: Date? = nil
+    var localRevision: Int = 0
 
     @Relationship(deleteRule: .nullify)
     var owner: User?
@@ -129,6 +131,14 @@ class TodoItem: SyncableEntity {
         self.shoppingListItem = shoppingListItem
         self.category = category
         self.owner = owner
+        if let owner = owner {
+            let categoryShared =
+                category != nil
+                && owner.shareTodoItemCategories.contains { $0.name == category?.name }
+            let mealShared = meal != nil && (owner.shareMeals ?? false)
+            let shoppingShared = shoppingListItem != nil && (owner.shareShoppingItems ?? false)
+            self.isShared = categoryShared || mealShared || shoppingShared
+        }
     }
 
     static func create(
@@ -150,7 +160,8 @@ class TodoItem: SyncableEntity {
             title: title, details: details, dueDate: dueDate, rescheduleDate: rescheduleDate,
             recurrenceFrequency: recurrenceFrequency, recurrenceType: recurrenceType,
             recurrenceInterval: recurrenceInterval, repeatOn: repeatOn,
-            ignoreTimeComponent: ignoreTimeComponent, priority: priority, category: category,
+            ignoreTimeComponent: ignoreTimeComponent, priority: priority, meal: meal,
+            shoppingListItem: shoppingListItem, category: category,
             owner: owner)
         return item
     }
@@ -161,8 +172,17 @@ class TodoItem: SyncableEntity {
     }
 
     var isToday: Bool {
+        self.isToday(referenceDate: Date())
+    }
+
+    /// `isToday` evaluated against an explicit reference day instead of "now".
+    ///
+    /// The reference date is only used for day-granularity comparisons. The
+    /// view model passes its observable `currentDay` so that views re-render
+    /// when the day rolls over (see `TodoListViewModel.currentDay`).
+    func isToday(referenceDate: Date) -> Bool {
         guard let dueDate = rescheduleDate ?? dueDate else { return false }
-        return Calendar.current.isDateInToday(dueDate)
+        return Calendar.current.isDate(dueDate, inSameDayAs: referenceDate)
     }
 
     var isCurrentWeek: Bool {
@@ -171,33 +191,44 @@ class TodoItem: SyncableEntity {
     }
 
     var isNext3Days: Bool {
+        self.isNext3Days(referenceDate: Date())
+    }
+
+    /// `isNext3Days` evaluated against an explicit reference day (see
+    /// `isToday(referenceDate:)`).
+    func isNext3Days(referenceDate: Date) -> Bool {
         guard let dueDate = rescheduleDate ?? dueDate else { return false }
-        let today = Calendar.current.startOfDay(for: Date())
+        let referenceDay = Calendar.current.startOfDay(for: referenceDate)
         let dueDateDay = Calendar.current.startOfDay(for: dueDate)
-
-        if Calendar.current.isDateInToday(dueDate) {
-            return true
-        }
-
-        guard let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: today),
-            let dayAfterTomorrow = Calendar.current.date(byAdding: .day, value: 2, to: today)
+        guard
+            let dayOffset = Calendar.current.dateComponents(
+                [.day], from: referenceDay, to: dueDateDay
+            ).day
         else {
             return false
         }
-
-        let tomorrowDay = Calendar.current.startOfDay(for: tomorrow)
-        let dayAfterTomorrowDay = Calendar.current.startOfDay(for: dayAfterTomorrow)
-
-        return dueDateDay == tomorrowDay || dueDateDay == dayAfterTomorrowDay
+        return (0...2).contains(dayOffset)
     }
 
     var isOverdue: Bool {
+        self.isOverdue(referenceDate: Date())
+    }
+
+    /// `isOverdue` evaluated against an explicit reference day.
+    ///
+    /// All-day items compare calendar days against the reference day, while
+    /// items with a time component stay wall-clock (`Date()`) so that a cached
+    /// reference day can never hide a deadline that just passed mid-session.
+    func isOverdue(referenceDate: Date) -> Bool {
         if self.isFrozen {
             return false
         }
 
         if ignoreTimeComponent {
-            return !self.isCompleted && self.isInThePast && !self.isToday
+            guard let dueDate = rescheduleDate ?? dueDate else { return false }
+            let dueDay = Calendar.current.startOfDay(for: dueDate)
+            let referenceDay = Calendar.current.startOfDay(for: referenceDate)
+            return !self.isCompleted && dueDay < referenceDay
         } else {
             return !self.isCompleted && self.isInThePast
         }
@@ -209,7 +240,14 @@ class TodoItem: SyncableEntity {
     }
 
     var needsReschedule: Bool {
-        return self.isOverdue && !self.isToday
+        self.needsReschedule(referenceDate: Date())
+    }
+
+    /// `needsReschedule` evaluated against an explicit reference day (see
+    /// `isToday(referenceDate:)`).
+    func needsReschedule(referenceDate: Date) -> Bool {
+        self.isOverdue(referenceDate: referenceDate)
+            && !self.isToday(referenceDate: referenceDate)
     }
 
     var lastCompletionDate: Date? {
@@ -235,9 +273,17 @@ class TodoItem: SyncableEntity {
         }
     }
 
-    /// Whether a completion date counts as "on time" for streak purposes
-    func isWithinStreakTolerance(date: Date, targetDate: Date) -> Bool {
-        return date <= streakDeadline(for: targetDate)
+    /// The single, globally used definition of an on-time completion:
+    /// - Whole-day items (`ignoreTimeComponent`): completed on the same calendar day
+    ///   as the due date, or any time before it.
+    /// - Timed items: completed by the streak deadline (the later of end of the due day
+    ///   or dueDate + 8 hours).
+    func isCompletedOnTime(completedAt: Date, for dueDate: Date) -> Bool {
+        if ignoreTimeComponent {
+            return Calendar.current.isDate(completedAt, inSameDayAs: dueDate)
+                || completedAt < dueDate
+        }
+        return completedAt <= streakDeadline(for: dueDate)
     }
 
     var isHabitItem: Bool {
@@ -252,56 +298,90 @@ class TodoItem: SyncableEntity {
         return Date() > streakDeadline(for: dueDate)
     }
 
+    /// Counts consecutive on-time completions, walking back from the newest event
+    /// until the first miss. A miss is a late completion, a skipped occurrence
+    /// (which breaks the streak) or a gap (an occurrence that passed without any
+    /// event).
     var currentStreak: Int {
         let sortedEvents = events.sorted { $0.completedAt < $1.completedAt }
         guard !sortedEvents.isEmpty else { return 0 }
 
-        var streak = 0
-        for event in sortedEvents.reversed() {
-            if event.eventType == .completed && wasCompletedOnTime(event) {
-                streak += 1
-            } else if event.eventType == .skipped {
-                continue
-            } else {
-                break
-            }
-        }
+        let measured = measureStreaks(in: sortedEvents)
 
         // If currently past the deadline, streak is broken
         if streakMissed {
             return 0
         }
 
-        return streak
+        return measured.current
     }
 
     var bestStreak: Int {
         let sortedEvents = events.sorted { $0.completedAt < $1.completedAt }
         guard !sortedEvents.isEmpty else { return 0 }
 
-        var current = 0
+        let measured = measureStreaks(in: sortedEvents)
+        return max(measured.best, currentStreak)
+    }
+
+    /// Measures the current run of on-time completions (and the best run so
+    /// far) from the sorted events.
+    ///
+    /// Breaks occur on late completions, on missed occurrences, or on skipped
+    /// occurrences; an on-time completion after such a break (or after a skip)
+    /// starts a new run.
+    private func measureStreaks(in sortedEvents: [TodoEvent]) -> (best: Int, current: Int) {
         var best = 0
+        var currentRun = 0
+        var previousEvent: TodoEvent? = nil
         for event in sortedEvents {
-            if event.eventType == .completed && wasCompletedOnTime(event) {
-                current += 1
-                best = max(best, current)
-            } else if event.eventType == .skipped {
-                continue
-            } else {
-                current = 0
+            if event.eventType == .completed {
+                let onTime = wasCompletedOnTime(event)
+                let gap =
+                    previousEvent.map { hasMissedOccurrence(between: $0, and: event) } ?? false
+                // An on-time completion directly after a skip starts a new run —
+                // the skip already broke the previous one.
+                let afterSkip = previousEvent.map { $0.eventType == .skipped } ?? false
+                if onTime && !gap && !afterSkip {
+                    currentRun += 1
+                } else if onTime {
+                    // A gap or a preceding skip ends the previous run; this
+                    // completion starts a new one.
+                    currentRun = 1
+                } else {
+                    // A late completion breaks the streak without counting
+                    currentRun = 0
+                }
+                best = max(best, currentRun)
             }
+            previousEvent = event
         }
-        return max(best, currentStreak)
+        return (best, currentRun)
+    }
+
+    /// Whether an occurrence passed without any event between two consecutive events.
+    /// Only meaningful for fixed recurrences; flexible schedules anchor to the
+    /// completion date, so gaps are impossible by design.
+    /// Note: uses the item's *current* recurrence settings (events don't snapshot them).
+    private func hasMissedOccurrence(between older: TodoEvent, and newer: TodoEvent) -> Bool {
+        guard recurrenceType == .fixed, let frequency = recurrenceFrequency else { return false }
+        guard let olderDue = older.previousDueDate, let newerDue = newer.previousDueDate else {
+            return false
+        }
+        let interval = max(1, recurrenceInterval ?? 1)
+        guard
+            let expected = nextOccurrence(
+                from: olderDue, frequency: frequency, interval: interval, repeatOn: repeatOn)
+        else { return false }
+        let calendar = Calendar.current
+        return calendar.startOfDay(for: newerDue) > calendar.startOfDay(for: expected)
     }
 
     private func wasCompletedOnTime(_ event: TodoEvent) -> Bool {
-        guard let date = event.completedAt as Date? else {
-            return false
-        }
         guard let dueDate = event.previousDueDate else {
             return false
         }
-        return isWithinStreakTolerance(date: date, targetDate: dueDate)
+        return isCompletedOnTime(completedAt: event.completedAt, for: dueDate)
     }
 
     var isPersonalBest: Bool {
@@ -360,6 +440,9 @@ class TodoItem: SyncableEntity {
         } else {
             shiftDueDateByHolidayDuration(startDate: startDate, now: now)
         }
+        // A stale reschedule date would mask the recomputed due date
+        self.rescheduleDate = nil
+        self.markAsDirty()
     }
 
     private func shiftDueDateByHolidayDuration(startDate: Date, now: Date) {
@@ -403,7 +486,14 @@ class TodoItem: SyncableEntity {
         self.markAsDirty()
     }
 
+    /// A recurrence interval is valid when it is nil (defaults to 1) or a positive number.
+    static func isValidRecurrenceInterval(_ interval: Int?) -> Bool {
+        guard let interval = interval else { return true }
+        return interval >= 1
+    }
+
     func setRecurrenceInterval(recurrenceInterval: Int?, currentUser: User) {
+        guard TodoItem.isValidRecurrenceInterval(recurrenceInterval) else { return }
         self.recurrenceInterval = recurrenceInterval
         self.markAsDirty()
     }
@@ -443,10 +533,24 @@ class TodoItem: SyncableEntity {
         self.markAsDirty()
     }
 
+    /// Moves the task to a new date without touching the recurrence schedule:
+    /// occurrence-level via rescheduleDate (the schedule stays anchored on
+    /// dueDate). Tasks without a due date get scheduled directly.
+    func reschedule(to targetDate: Date, currentUser: User) {
+        if dueDate == nil {
+            setDueDate(dueDate: targetDate, currentUser: currentUser)
+        } else {
+            setRescheduleDate(
+                rescheduleDate: DateUtils.preserveTime(from: dueDate, applying: targetDate),
+                currentUser: currentUser
+            )
+        }
+    }
+
     private func updateDueDate(
         for frequency: RecurrenceFrequency, basedOn baseDate: Date, currentUser: User
     ) {
-        let interval = recurrenceInterval ?? 1
+        let interval = max(1, recurrenceInterval ?? 1)
 
         let newDueDate: Date
 
@@ -462,57 +566,57 @@ class TodoItem: SyncableEntity {
         self.markAsDirty()
     }
 
-    private func findNextOccurrence(
+    /// Maps a `DayOfWeek` to the corresponding `Calendar` weekday (1 = Sunday ... 7 = Saturday).
+    private func calendarWeekday(for dayOfWeek: DayOfWeek) -> Int {
+        switch dayOfWeek {
+        case .sunday: return 1
+        case .monday: return 2
+        case .tuesday: return 3
+        case .wednesday: return 4
+        case .thursday: return 5
+        case .friday: return 6
+        case .saturday: return 7
+        }
+    }
+
+    /// Computes the single next occurrence strictly after `baseDate` according to the
+    /// recurrence rule, without clamping to the current date.
+    /// Returns nil only if no occurrence can be determined.
+    private func nextOccurrence(
         from baseDate: Date, frequency: RecurrenceFrequency, interval: Int,
         repeatOn: [DayOfWeek]? = nil
-    ) -> Date {
+    ) -> Date? {
         let calendar = Calendar.current
-        let now = Date()
 
-        // Special handling for weekly fixed recurrence with repeatOn days
+        // Weekly recurrence restricted to specific weekdays
         if frequency == .weekly, let repeatOn = repeatOn, !repeatOn.isEmpty {
-            let targetWeekdays = repeatOn.map { dayOfWeek in
-                switch dayOfWeek {
-                case .sunday: return 1
-                case .monday: return 2
-                case .tuesday: return 3
-                case .wednesday: return 4
-                case .thursday: return 5
-                case .friday: return 6
-                case .saturday: return 7
-                }
-            }
+            let targetWeekdays = repeatOn.map { calendarWeekday(for: $0) }
 
-            let maxSearchDays = 7 * interval + 7
-            for dayOffset in 1...maxSearchDays {
+            // The next interval-aligned matching weekday is at most 7 * interval + 7 days out.
+            for dayOffset in 1...(7 * interval + 7) {
                 guard
                     let candidateDate = calendar.date(
                         byAdding: .day, value: dayOffset, to: baseDate)
                 else { continue }
                 let weekday = calendar.component(.weekday, from: candidateDate)
 
-                if targetWeekdays.contains(weekday) && candidateDate > now {
-                    // Check if this candidate respects the interval requirement
-                    let weeksSinceBase =
-                        calendar.dateComponents([.weekOfYear], from: baseDate, to: candidateDate)
-                        .weekOfYear ?? 0
+                guard targetWeekdays.contains(weekday) else { continue }
 
-                    if weeksSinceBase % interval == 0 {
-                        // Preserve time from original baseDate
-                        let preservedTime =
-                            DateUtils.preserveTime(from: baseDate, applying: candidateDate)
-                            ?? candidateDate
-                        return preservedTime
-                    }
+                // Check if this candidate respects the interval requirement
+                let weeksSinceBase =
+                    calendar.dateComponents([.weekOfYear], from: baseDate, to: candidateDate)
+                    .weekOfYear ?? 0
+
+                if weeksSinceBase % interval == 0 {
+                    // Preserve time from original baseDate
+                    return DateUtils.preserveTime(from: baseDate, applying: candidateDate)
+                        ?? candidateDate
                 }
             }
-
-            // Fallback: if nothing found, return base date plus interval weeks
-            return calendar.date(byAdding: .weekOfYear, value: interval, to: baseDate) ?? baseDate
+            return nil
         }
 
-        // Standard recurrence logic for all other cases
-        // Get calendar component based on frequency
+        // Standard recurrence: single calendar-component step
         let component: Calendar.Component = {
             switch frequency {
             case .daily: return .day
@@ -521,18 +625,34 @@ class TodoItem: SyncableEntity {
             case .yearly: return .year
             }
         }()
+        return calendar.date(byAdding: component, value: interval, to: baseDate)
+    }
 
-        // Calculate initial due date
-        var newDueDate =
-            calendar.date(byAdding: component, value: interval, to: baseDate) ?? baseDate
+    /// Finds the next occurrence strictly in the future: one step from `baseDate`,
+    /// then catching up over as many missed occurrences as needed.
+    private func findNextOccurrence(
+        from baseDate: Date, frequency: RecurrenceFrequency, interval: Int,
+        repeatOn: [DayOfWeek]? = nil
+    ) -> Date {
+        let now = Date()
 
-        // Add intervals until the due date is in the future
-        while newDueDate < now {
-            newDueDate =
-                calendar.date(byAdding: component, value: interval, to: newDueDate) ?? newDueDate
+        guard var candidate = nextOccurrence(
+            from: baseDate, frequency: frequency, interval: interval, repeatOn: repeatOn)
+        else { return baseDate }
+
+        // Catch up until the due date is in the future. The bound is a safety net
+        // (covers > 27 years of a daily recurrence); each step strictly advances.
+        var steps = 0
+        while candidate <= now && steps < 10_000 {
+            guard
+                let next = nextOccurrence(
+                    from: candidate, frequency: frequency, interval: interval, repeatOn: repeatOn)
+            else { break }
+            candidate = next
+            steps += 1
         }
 
-        return newDueDate
+        return candidate
     }
 
     // MARK: - Undo Last Event
@@ -541,13 +661,9 @@ class TodoItem: SyncableEntity {
     func undoLastEvent() {
         guard let lastEvent = events.last else { return }
 
-        // Restore previous due/reschedule dates if available
-        if let previousDueDate = lastEvent.previousDueDate {
-            self.dueDate = previousDueDate
-        }
-        if let previousRescheduleDate = lastEvent.previousRescheduleDate {
-            self.rescheduleDate = previousRescheduleDate
-        }
+        // Restore previous due/reschedule dates (assign unconditionally so nil is restored too)
+        self.dueDate = lastEvent.previousDueDate
+        self.rescheduleDate = lastEvent.previousRescheduleDate
 
         // Restore completion state if the last event was .completed
         if lastEvent.eventType == .completed {
@@ -556,6 +672,7 @@ class TodoItem: SyncableEntity {
 
         // Remove the last event
         self.events.removeLast()
+        self.markAsDirty()
     }
 
     // MARK: - Soft Delete Operations

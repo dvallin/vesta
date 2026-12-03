@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MealPlanView: View {
     @EnvironmentObject private var auth: UserAuthService
+    @EnvironmentObject private var syncService: SyncService
     @Environment(\.modelContext) private var modelContext
     @Query<Meal>(
         filter: #Predicate { meal in meal.deletedAt == nil }
@@ -29,7 +30,7 @@ struct MealPlanView: View {
         }
         .toast(messages: $viewModel.toastMessages)
         .onAppear {
-            viewModel.configureContext(modelContext, auth)
+            viewModel.configureContext(modelContext, auth, syncService: syncService)
         }
     }
 }

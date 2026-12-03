@@ -3,78 +3,68 @@ import FirebaseCore
 import FirebaseFirestore
 import SwiftData
 import SwiftUI
+import os
 
 @main
 struct VestaApp: App {
-    @Environment(\.scenePhase) private var scenePhase
+    private static let logger = Logger(subsystem: "com.app.Vesta", category: "App")
 
-    let sharedModelContainer: ModelContainer
-    let auth: UserAuthService
-    let users: UserService
-    let meals: MealService
-    let todoItemCategories: TodoItemCategoryService
-    let todoItems: TodoItemService
-    let recipes: RecipeService
-    let shoppingItems: ShoppingListItemService
-    let syncService: SyncService
-    let inviteService: UserInviteService
-    let entitySharingService: EntitySharingService
-    let cleanupService: CleanupService
+    /// App bootstrap result: the container + service graph, or the error that
+    /// prevented it. A failure shows a recovery screen instead of crashing.
+    @State private var bootstrap: Result<AppServices, Error>
 
     init() {
         FirebaseApp.configure()
+        NotificationManager.shared.setUp()
+        _bootstrap = State(initialValue: Self.makeServices())
+    }
 
+    private static func makeServices() -> Result<AppServices, Error> {
         do {
-            self.sharedModelContainer = try ModelContainerHelper.createModelContainer(
-                isStoredInMemoryOnly: false)
+            return .success(try AppServices.make())
         } catch {
-            fatalError("Could not create ModelContainer: \(error)")
+            logger.error(
+                "Failed to create ModelContainer: \(error.localizedDescription, privacy: .public)")
+            return .failure(error)
         }
+    }
 
-        let modelContext = sharedModelContainer.mainContext
-        auth = UserAuthService(modelContext: modelContext)
-        users = UserService(modelContext: modelContext)
-        todoItemCategories = TodoItemCategoryService(modelContext: modelContext)
-        meals = MealService(modelContext: modelContext)
-        todoItems = TodoItemService(modelContext: modelContext)
-        recipes = RecipeService(modelContext: modelContext)
-        shoppingItems = ShoppingListItemService(modelContext: modelContext)
+    /// Non-destructive recovery: simply try to build the service graph again.
+    private func retry() {
+        bootstrap = Self.makeServices()
+    }
 
-        // Create Firebase API client for use with invite service
-        let firebaseApi = FirebaseAPIClient()
-        inviteService = UserInviteService(modelContext: modelContext, apiClient: firebaseApi)
-
-        // Create entity sharing service
-        entitySharingService = EntitySharingService(
-            modelContext: modelContext,
-            todoItemService: todoItems,
-            mealService: meals,
-            recipeService: recipes,
-            shoppingItemService: shoppingItems
-        )
-
-        syncService = SyncService(
-            auth: auth, users: users, todoItemCategories: todoItemCategories,
-            meals: meals, todoItems: todoItems, recipes: recipes, shoppingItems: shoppingItems,
-            modelContext: modelContext)
-
-        // Create cleanup service
-        cleanupService = CleanupService(
-            modelContext: modelContext, userAuth: auth, syncService: syncService)
-
-        NotificationManager.shared.requestAuthorization()
+    /// Destructive recovery: wipe the local store and sync state, then rebuild.
+    /// The next sync performs a full fetch from the cloud.
+    private func resetLocalData() {
+        do {
+            try LocalDataReset.resetLocalStore()
+        } catch {
+            Self.logger.error(
+                "Failed to reset local data: \(error.localizedDescription, privacy: .public)")
+        }
+        bootstrap = Self.makeServices()
     }
 
     var body: some Scene {
         WindowGroup {
-            VestaMainPage()
+            switch bootstrap {
+            case .success(let services):
+                VestaMainPage()
+                    .modelContainer(services.container)
+                    .environmentObject(services.auth)
+                    .environmentObject(services.syncService)
+                    .environmentObject(services.inviteService)
+                    .environmentObject(services.entitySharingService)
+                    .environmentObject(services.cleanupService)
+                    .environmentObject(DeepLinkManager.shared)
+            case .failure(let error):
+                RecoveryView(
+                    errorMessage: error.localizedDescription,
+                    onRetry: retry,
+                    onReset: resetLocalData
+                )
+            }
         }
-        .modelContainer(sharedModelContainer)
-        .environmentObject(auth)
-        .environmentObject(syncService)
-        .environmentObject(inviteService)
-        .environmentObject(entitySharingService)
-        .environmentObject(cleanupService)
-        .environmentObject(DeepLinkManager.shared)
     }
 }

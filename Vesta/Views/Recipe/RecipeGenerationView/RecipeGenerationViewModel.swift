@@ -12,6 +12,7 @@ enum GenerationState {
     // Environment (configured after init, same pattern as RecipeDetailViewModel)
     private var modelContext: ModelContext?
     private var auth: UserAuthService?
+    private var syncService: SyncService?
     private var dismiss: DismissAction?
 
     // The actual Recipe model - only written to on accept
@@ -48,11 +49,15 @@ enum GenerationState {
     }
 
     func configureEnvironment(
-        _ context: ModelContext, _ dismiss: DismissAction, _ auth: UserAuthService
+        _ context: ModelContext,
+        _ dismiss: DismissAction,
+        _ auth: UserAuthService,
+        syncService: SyncService? = nil
     ) {
         self.modelContext = context
         self.dismiss = dismiss
         self.auth = auth
+        self.syncService = syncService
     }
 
     // MARK: - Action Management
@@ -142,6 +147,7 @@ enum GenerationState {
 
         do {
             try modelContext?.save()
+            Task { await syncService?.pushLocalChanges() }
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .success)
             dismiss?()
         } catch {

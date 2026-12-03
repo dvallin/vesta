@@ -5,17 +5,22 @@ import SwiftUI
     private var modelContext: ModelContext?
     private var dismiss: DismissAction?
     private var auth: UserAuthService?
+    private var syncService: SyncService?
     private var categoryService: TodoItemCategoryService?
 
     var showingErrorAlert = false
     var errorMessage = ""
 
     func configureEnvironment(
-        _ context: ModelContext, _ dismiss: DismissAction, _ auth: UserAuthService
+        _ context: ModelContext,
+        _ dismiss: DismissAction,
+        _ auth: UserAuthService,
+        syncService: SyncService? = nil
     ) {
         self.modelContext = context
         self.categoryService = TodoItemCategoryService(modelContext: context)
         self.auth = auth
+        self.syncService = syncService
         self.dismiss = dismiss
     }
 
@@ -58,6 +63,7 @@ import SwiftUI
             context.insert(todoItem)
             context.insert(meal)
             try context.save()
+            Task { await syncService?.pushLocalChanges() }
 
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .success)
 

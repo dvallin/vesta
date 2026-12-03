@@ -130,7 +130,7 @@ struct MealPlanViewInner: View {
                                 })
                         }
                     } label: {
-                        Label("Delete", systemImage: "trash")
+                        Label(NSLocalizedString("Delete", comment: "Delete swipe action"), systemImage: "trash")
                     }
                 }
         }

@@ -53,3 +53,9 @@ build/
 
 # XCTest Reports
 TestResults/
+
+# Firebase Emulator Suite artifacts
+firestore-debug.log
+ui-debug.log
+firebase-export-*/
+.firebase/

@@ -3,6 +3,8 @@ import SwiftUI
 
 struct UserProfileView: View {
     @EnvironmentObject private var auth: UserAuthService
+    @EnvironmentObject private var syncService: SyncService
+    @EnvironmentObject private var inviteService: UserInviteService
     @Environment(\.modelContext) private var modelContext
     @Query private var categories: [TodoItemCategory]
 
@@ -28,9 +30,11 @@ struct UserProfileView: View {
 
                     Divider()
 
-                    aiConfigurationSection
+                    if FeatureFlags.aiRecipeGeneration {
+                        aiConfigurationSection
 
-                    Divider()
+                        Divider()
+                    }
 
                     systemSection
                 }
@@ -55,9 +59,59 @@ struct UserProfileView: View {
         .sheet(isPresented: $viewModel.isPresentingInvitesView) {
             InvitesView()
         }
+        .alert(
+            NSLocalizedString("Delete Account?", comment: "Account deletion confirmation title"),
+            isPresented: $viewModel.isPresentingDeleteAccountConfirmation
+        ) {
+            Button(
+                NSLocalizedString("Delete Account", comment: "Confirm account deletion"),
+                role: .destructive
+            ) {
+                viewModel.isPresentingDeleteAccountSheet = true
+            }
+            Button(NSLocalizedString("Cancel", comment: "Cancel button"), role: .cancel) {}
+        } message: {
+            Text(
+                NSLocalizedString(
+                    "This permanently deletes your account and all associated data. This action cannot be undone.",
+                    comment: "Account deletion confirmation message"
+                ))
+        }
+        .sheet(isPresented: $viewModel.isPresentingDeleteAccountSheet) {
+            DeleteAccountSheet(viewModel: viewModel)
+        }
+        .alert(
+            NSLocalizedString("Remove Friend?", comment: "Remove friend confirmation title"),
+            isPresented: $viewModel.isPresentingRemoveFriendConfirmation
+        ) {
+            Button(
+                NSLocalizedString("Remove", comment: "Confirm remove friend"),
+                role: .destructive
+            ) {
+                viewModel.removeConfirmedFriend()
+            }
+            Button(NSLocalizedString("Cancel", comment: "Cancel button"), role: .cancel) {
+                viewModel.friendToRemove = nil
+            }
+        } message: {
+            Text(
+                String(
+                    format: NSLocalizedString(
+                        "Are you sure you want to remove %@ from your friends? Shared items from this friend will no longer appear on your device.",
+                        comment: "Remove friend confirmation message"),
+                    viewModel.friendToRemove?.displayName
+                        ?? viewModel.friendToRemove?.email
+                        ?? NSLocalizedString("this user", comment: "Fallback friend name")
+                ))
+        }
         .toast(messages: $viewModel.toastMessages)
         .onAppear {
-            viewModel.configureContext(modelContext, auth)
+            viewModel.configureContext(
+                modelContext,
+                auth,
+                syncService: syncService,
+                inviteService: inviteService
+            )
             hasAPIKey = APIKeyManager.hasAPIKey
         }
     }
@@ -166,7 +220,9 @@ struct UserProfileView: View {
 
             if let currentUser = auth.currentUser, !currentUser.friends.isEmpty {
                 ForEach(currentUser.friends) { friend in
-                    FriendRowView(friend: friend)
+                    FriendRowView(friend: friend) {
+                        viewModel.confirmRemoveFriend(friend)
+                    }
                 }
             } else {
                 Text(
@@ -321,6 +377,37 @@ struct UserProfileView: View {
                 .padding(.vertical, 5)
             }
             .buttonStyle(PlainButtonStyle())
+
+            Button(action: {
+                viewModel.signOut()
+            }) {
+                HStack {
+                    Image(systemName: "rectangle.portrait.and.arrow.right")
+                        .foregroundColor(.accentColor)
+                    Text(
+                        NSLocalizedString("Sign Out", comment: "Sign out button")
+                    )
+                    Spacer()
+                }
+                .padding(.vertical, 5)
+            }
+            .buttonStyle(PlainButtonStyle())
+
+            Button(action: {
+                viewModel.isPresentingDeleteAccountConfirmation = true
+            }) {
+                HStack {
+                    Image(systemName: "person.crop.circle.badge.minus")
+                        .foregroundColor(.red)
+                    Text(
+                        NSLocalizedString("Delete Account", comment: "Delete account button")
+                    )
+                    .foregroundColor(.red)
+                    Spacer()
+                }
+                .padding(.vertical, 5)
+            }
+            .buttonStyle(PlainButtonStyle())
         }
     }
 
@@ -341,6 +428,7 @@ struct UserProfileView: View {
 
 struct FriendRowView: View {
     let friend: User
+    var onRemove: (() -> Void)? = nil
 
     var body: some View {
         HStack {
@@ -408,6 +496,17 @@ struct FriendRowView: View {
             }
 
             Spacer()
+
+            if let onRemove = onRemove {
+                Button(role: .destructive, action: onRemove) {
+                    Image(systemName: "person.badge.minus")
+                        .foregroundColor(.red)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(
+                    NSLocalizedString("Remove Friend", comment: "Remove friend accessibility label")
+                )
+            }
         }
         .padding(.vertical, 5)
     }
@@ -442,8 +541,8 @@ struct CategoryToggleView: View {
 
 #Preview {
     do {
-        let container = try ModelContainerHelper.createModelContainer(isStoredInMemoryOnly: true)
-        let context = container.mainContext
+        let services = try AppServices.make(isStoredInMemoryOnly: true)
+        let context = services.container.mainContext
 
         let user = Fixtures.createUser()
 
@@ -467,14 +566,16 @@ struct CategoryToggleView: View {
 
         context.insert(user)
 
-        let authService = UserAuthService(modelContext: context)
         // Set user on holiday status for preview
         user.isOnHoliday = true
         user.holidayStartDate = Date().addingTimeInterval(-86400 * 3)  // 3 days ago
+        services.auth.setCurrentUser(user: user)
 
         return UserProfileView()
-            .modelContainer(container)
-            .environmentObject(authService)
+            .modelContainer(services.container)
+            .environmentObject(services.auth)
+            .environmentObject(services.syncService)
+            .environmentObject(services.inviteService)
     } catch {
         return Text("Failed to create ModelContainer")
     }

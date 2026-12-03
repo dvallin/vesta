@@ -22,6 +22,26 @@ struct TodoItemDetailView: View {
                     title: $viewModel.tempTitle, details: $viewModel.tempDetails,
                     focusedField: $focusedField)
 
+                Section(NSLocalizedString("Actions", comment: "Actions section header")) {
+                    Button(action: { viewModel.markAsDone() }) {
+                        Label(
+                            NSLocalizedString("Mark as Done", comment: "Mark as done button"),
+                            systemImage: "checkmark.circle")
+                    }
+
+                    Button(action: { viewModel.skip() }) {
+                        Label(
+                            NSLocalizedString("Skip", comment: "Skip button"),
+                            systemImage: "forward.end")
+                    }
+                    .disabled(viewModel.item.recurrenceFrequency == nil)
+
+                    Toggle(
+                        NSLocalizedString("Completed", comment: "Completed toggle label"),
+                        isOn: $viewModel.tempIsCompleted
+                    )
+                }
+
                 DueDateRecurrenceSection(
                     dueDate: $viewModel.tempDueDate,
                     recurrenceFrequency: $viewModel.tempRecurrenceFrequency,
@@ -86,26 +106,6 @@ struct TodoItemDetailView: View {
                             .foregroundColor(.orange)
                         }
                     }
-                }
-
-                Section(NSLocalizedString("Actions", comment: "Actions section header")) {
-                    Button(action: { viewModel.markAsDone() }) {
-                        Label(
-                            NSLocalizedString("Mark as Done", comment: "Mark as done button"),
-                            systemImage: "checkmark.circle")
-                    }
-
-                    Button(action: { viewModel.skip() }) {
-                        Label(
-                            NSLocalizedString("Skip", comment: "Skip button"),
-                            systemImage: "forward.end")
-                    }
-                    .disabled(viewModel.item.recurrenceFrequency == nil)
-
-                    Toggle(
-                        NSLocalizedString("Completed", comment: "Completed toggle label"),
-                        isOn: $viewModel.tempIsCompleted
-                    )
                 }
             }
             .scrollDismissesKeyboard(.interactively)

@@ -15,7 +15,7 @@ struct QuickFilterView: View {
                         HapticFeedbackManager.shared.generateSelectionFeedback()
                     }) {
                         HStack {
-                            Text("Clear")
+                            Text(NSLocalizedString("Clear", comment: "Clear filters button"))
                             Image(systemName: "xmark.circle.fill")
                         }
                         .padding(.horizontal, 12)
@@ -78,7 +78,7 @@ struct QuickFilterView: View {
 
             Divider()
 
-            ForEach(FilterMode.allCases.filter { $0 != .all && $0 != .overdue }, id: \.self) {
+            ForEach(FilterMode.allCases.filter { $0 != .all }, id: \.self) {
                 mode in
                 Button(action: { viewModel.setFilterMode(mode) }) {
                     menuItem(

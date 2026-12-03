@@ -43,7 +43,7 @@ struct MealListItem: View {
 
             Button(action: selectMeal) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(meal.recipe?.title ?? "No Recipe")
+                    Text(meal.recipe?.title ?? meal.cachedRecipeTitle ?? NSLocalizedString("Recipe Deleted", comment: "Placeholder for deleted recipe"))
                         .font(.headline)
                         .foregroundColor(.primary)
                 }

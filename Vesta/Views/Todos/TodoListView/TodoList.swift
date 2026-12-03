@@ -5,7 +5,7 @@ import os
 struct TodoList: View {
     private let logger = Logger(subsystem: "com.yourapp.Vesta", category: "TodoList")
 
-    var viewModel: TodoListViewModel
+    @Bindable var viewModel: TodoListViewModel
 
     var todoItems: [TodoItem]
 
@@ -16,19 +16,30 @@ struct TodoList: View {
                     viewModel: viewModel,
                     item: item
                 )
+                .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                    // Quick reschedule to preset or custom dates
+                    Button {
+                        viewModel.rescheduleTarget = item
+                    } label: {
+                        Label(
+                            NSLocalizedString("Reschedule", comment: "Reschedule swipe action"),
+                            systemImage: "calendar")
+                    }
+                    .tint(.blue)
+                }
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     // Delete action
                     Button(role: .destructive) {
                         deleteTodoItem(item)
                     } label: {
-                        Label("Delete", systemImage: "trash")
+                        Label(NSLocalizedString("Delete", comment: "Delete swipe action"), systemImage: "trash")
                     }
                     // Skip action for recurring todos
                     if item.recurrenceFrequency != nil {
                         Button {
                             skipTodoItem(item)
                         } label: {
-                            Label("Skip", systemImage: "forward.end")
+                            Label(NSLocalizedString("Skip", comment: "Skip swipe action"), systemImage: "forward.end")
                         }
                         .tint(.yellow)
                     }
@@ -72,6 +83,76 @@ struct TodoList: View {
         }
         .onAppear {
             logger.info("TodoList appeared with \(todoItems.count) items")
+        }
+        .confirmationDialog(
+            NSLocalizedString("Reschedule task", comment: "Title of the reschedule dialog"),
+            isPresented: Binding(
+                get: { viewModel.rescheduleTarget != nil },
+                set: { if !$0 { viewModel.rescheduleTarget = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let item = viewModel.rescheduleTarget {
+                Button(NSLocalizedString("Today", comment: "Reschedule to today")) {
+                    viewModel.rescheduleItem(item, to: DateUtils.todayStartOfday())
+                    viewModel.rescheduleTarget = nil
+                }
+                Button(NSLocalizedString("Tomorrow", comment: "Reschedule to tomorrow")) {
+                    viewModel.rescheduleItem(item, to: DateUtils.tomorrow())
+                    viewModel.rescheduleTarget = nil
+                }
+                Button(NSLocalizedString("This Weekend", comment: "Reschedule to this weekend")) {
+                    viewModel.rescheduleItem(item, to: DateUtils.thisWeekendSaturday())
+                    viewModel.rescheduleTarget = nil
+                }
+                Button(NSLocalizedString("Next Week", comment: "Reschedule to next week")) {
+                    viewModel.rescheduleItem(item, to: DateUtils.nextWeekMonday())
+                    viewModel.rescheduleTarget = nil
+                }
+                Button(
+                    NSLocalizedString(
+                        "Pick Date…", comment: "Choose a custom reschedule date")
+                ) {
+                    viewModel.beginCustomReschedule(item)
+                    viewModel.rescheduleTarget = nil
+                }
+                Button(NSLocalizedString("Cancel", comment: "Cancel button"), role: .cancel) {
+                    viewModel.rescheduleTarget = nil
+                }
+            }
+        }
+        .sheet(item: $viewModel.customRescheduleItem) { item in
+            NavigationStack {
+                DatePicker(
+                    NSLocalizedString("Date", comment: "Reschedule date picker label"),
+                    selection: $viewModel.customRescheduleDate,
+                    displayedComponents: [.date]
+                )
+                .datePickerStyle(.graphical)
+                .padding()
+                .navigationTitle(
+                    NSLocalizedString("Reschedule", comment: "Reschedule sheet title")
+                )
+                #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(NSLocalizedString("Cancel", comment: "Cancel button")) {
+                            viewModel.customRescheduleItem = nil
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(
+                            NSLocalizedString("Reschedule", comment: "Confirm reschedule")
+                        ) {
+                            viewModel.rescheduleItem(item, to: viewModel.customRescheduleDate)
+                            viewModel.customRescheduleItem = nil
+                        }
+                    }
+                }
+            }
+            .presentationDetents([.medium])
         }
     }
 

@@ -17,4 +17,11 @@ protocol InviteAPIClient {
     /// - Parameter invite: The invite object to be declined
     /// - Returns: Publisher that emits void on success or an error
     func declineInvite(_ invite: Invite) -> AnyPublisher<Void, Error>
+
+    /// Removes a friend relationship symmetrically between the current user and a friend
+    /// - Parameters:
+    ///   - currentUserUid: UID of the user initiating the unfriend
+    ///   - friendUid: UID of the friend being removed
+    /// - Returns: Publisher that emits void on success or an error
+    func removeFriend(currentUserUid: String, friendUid: String) -> AnyPublisher<Void, Error>
 }

@@ -19,6 +19,18 @@ struct Fixtures {
         )
     }
 
+    static func user(uid: String) -> User {
+        User(
+            uid: uid,
+            email: "\(uid)@example.com",
+            displayName: uid.capitalized,
+            photoURL: nil,
+            isEmailVerified: true,
+            createdAt: Date().addingTimeInterval(-30 * 24 * 60 * 60),
+            lastSignInAt: Date()
+        )
+    }
+
     static func bolognese(owner: User = Fixtures.createUser()) -> Recipe {
         let recipe = Recipe(
             title: "Spaghetti Bolognese",

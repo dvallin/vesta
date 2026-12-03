@@ -46,67 +46,28 @@ class RecipeEntityProcessor: BaseEntityProcessor, EntityProcessor {
                 recipe = Recipe(
                     title: title,
                     details: details,
-                    owner: nil  // Will be updated based on references
+                    owner: nil  // Will be reconciled below
                 )
                 recipe.uid = uid
-                recipe.dirty = false  // Fresh from server
                 modelContext.insert(recipe)
+                // Built from a remote document, not from a local edit: nothing to push back.
+                recipe.markAsCreatedFromRemote(revision: SyncConflictResolution.revision(of: data))
                 self.logger.debug("Created new Recipe with UID: \(uid), title: \(title)")
             }
 
-            // Update properties using the Recipe's update method
-            recipe.update(from: data)
-            self.logger.debug("Updated properties for Recipe: \(uid)")
-
-            // Update owner if available
-            if let ownerId = data["ownerId"] as? String {
-                if ownerId != recipe.owner?.uid {
-                    if let owner = try? users.fetchUnique(withUID: ownerId) {
-                        recipe.owner = owner
-                        self.logger.debug("Set owner \(ownerId) for Recipe: \(uid)")
-                    } else {
-                        self.logger.debug(
-                            "Failed to find owner with UID \(ownerId) for Recipe: \(uid)")
-                    }
-                }
-            } else if recipe.owner != nil {
-                self.logger.debug("Removing owner from Recipe: \(uid)")
-                recipe.owner = nil
+            // Update properties
+            let decision = recipe.applyIfNewer(data)
+            if decision == .ignore {
+                self.logger.debug("Ignoring stale Recipe document: \(uid)")
+                continue
             }
 
-            // Process meal references
-            if let mealIds = data["mealIds"] as? [String], !mealIds.isEmpty {
-                self.logger.debug("Processing \(mealIds.count) meal references for Recipe: \(uid)")
+            // Reconcile relationships
+            reconcileRef(\.owner, of: recipe, from: data, key: "ownerId", fetch: users.fetchUnique)
+            reconcileMany(\.meals, of: recipe, from: data, key: "mealIds", fetchMany: meals.fetchMany)
 
-                let currentMealIds = Set(recipe.meals.compactMap { $0.uid })
-                let newMealIds = Set(mealIds).subtracting(currentMealIds)
-
-                if !newMealIds.isEmpty {
-                    if let newMeals = try? meals.fetchMany(withUIDs: Array(newMealIds)) {
-                        recipe.meals.append(contentsOf: newMeals)
-                        self.logger.debug("Added \(newMeals.count) new meals to Recipe: \(uid)")
-                    } else {
-                        self.logger.debug(
-                            "Failed to find any of the \(newMealIds.count) new meals for Recipe: \(uid)"
-                        )
-                    }
-                }
-
-                // Remove meals that are no longer associated with this recipe
-                let initialCount = recipe.meals.count
-                recipe.meals.removeAll { meal in
-                    return !mealIds.contains(meal.uid)
-                }
-                let removedCount = initialCount - recipe.meals.count
-                if removedCount > 0 {
-                    self.logger.debug("Removed \(removedCount) meals from Recipe: \(uid)")
-                }
-            } else if !recipe.meals.isEmpty {
-                self.logger.debug("Clearing all \(recipe.meals.count) meals from Recipe: \(uid)")
-                recipe.meals.removeAll()
-            }
-
-            recipe.markAsSynced()
+            // The pending state is deliberately NOT cleared here. Only the push that
+            // carried a revision may acknowledge it — see `SyncConflictResolution`.
             self.logger.debug("Successfully processed Recipe: \(uid)")
         }
     }

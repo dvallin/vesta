@@ -1,5 +1,8 @@
 import SwiftData
 import SwiftUI
+#if canImport(UIKit)
+    import UIKit
+#endif
 
 struct TodoListView: View {
     @EnvironmentObject private var auth: UserAuthService
@@ -26,7 +29,7 @@ struct TodoListView: View {
             AddTodoItemView(
                 selectedCategory: viewModel.selectedCategory,
                 selectedPriority: viewModel.selectedPriority ?? 4,
-                presetDueDate: viewModel.filterMode == .today
+                presetDueDate: viewModel.filterMode.presetsTodayDueDate
                     ? DateUtils.calendar.startOfDay(for: Date()) : nil
             )
         }
@@ -40,6 +43,18 @@ struct TodoListView: View {
                 viewModel.updateCurrentDay()
             }
         }
+        #if canImport(UIKit)
+            // Day rollover while the app stays open (plus DST/carrier time
+            // changes): SwiftUI cannot observe `Date()` on its own, so
+            // re-anchor the view model's reference day to refresh all
+            // date-dependent views.
+            .onReceive(
+                NotificationCenter.default.publisher(
+                    for: UIApplication.significantTimeChangeNotification)
+            ) { _ in
+                viewModel.updateCurrentDay()
+            }
+        #endif
         .onReceive(deepLinkManager.$pendingTodoItemUID) { uid in
             guard let uid = uid else { return }
             let descriptor = FetchDescriptor<TodoItem>(

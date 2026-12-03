@@ -2,10 +2,30 @@ import Foundation
 import SwiftData
 
 extension User {
+    /// Public, non-sensitive profile fields for the searchable `userDirectory` collection.
+    /// The Firestore rules only allow these keys, so nothing private can ever leak there.
+    /// Nil fields are omitted to keep directory documents minimal.
+    func directoryDTO() -> [String: Any] {
+        var dto: [String: Any] = ["uid": uid]
+        if let email = email {
+            dto["email"] = email
+            dto["emailLowercase"] = email.lowercased()
+        }
+        if let displayName = displayName {
+            dto["displayName"] = displayName
+            dto["displayNameLowercase"] = displayName.lowercased()
+        }
+        if let photoURL = photoURL {
+            dto["photoURL"] = photoURL
+        }
+        return dto
+    }
+
     /// Converts the User entity to a DTO (Data Transfer Object) for API syncing
     func toDTO() -> [String: Any] {
         var dto: [String: Any] = [
             "entityType": "User",
+            "localRevision": localRevision,
             "uid": uid,
             "ownerId": uid,
             "isShared": isShared,
@@ -24,6 +44,12 @@ extension User {
         dto["displayName"] = displayName as Any
         dto["photoURL"] = photoURL as Any
 
+        // Sharing preferences
+        dto["shareMeals"] = shareMeals ?? false
+        dto["shareShoppingItems"] = shareShoppingItems ?? false
+        dto["shareTodoItemCategoryNames"] = shareTodoItemCategories.map { $0.name }
+        dto["sharedCategories"] = shareTodoItemCategories.map { $0.toDTO() }
+
         dto["friendIds"] = friends.compactMap { $0.uid }
         dto["receivedInvites"] = receivedInvites.map { $0.toDTO() }
         dto["sentInvites"] = sentInvites.map { $0.toDTO() }
@@ -40,7 +66,9 @@ extension User {
         if data.keys.contains("expireAt") {
             self.expireAt = data["expireAt"] as? Date
         }
-        self.isShared = data["isShared"] as? Bool ?? false
+        if let isShared = data["isShared"] as? Bool {
+            self.isShared = isShared
+        }
 
         if let isEmailVerified = data["isEmailVerified"] as? Bool {
             self.isEmailVerified = isEmailVerified
@@ -70,6 +98,14 @@ extension User {
             self.isOnHoliday = isOnHoliday
         }
 
+        if let shareMeals = data["shareMeals"] as? Bool {
+            self.shareMeals = shareMeals
+        }
+
+        if let shareShoppingItems = data["shareShoppingItems"] as? Bool {
+            self.shareShoppingItems = shareShoppingItems
+        }
+
         if data.keys.contains("holidayStartDate") {
             if let holidayStartDate = data["holidayStartDate"] as? Date {
                 self.holidayStartDate = holidayStartDate
@@ -83,21 +119,25 @@ extension User {
         }
 
         // Process received invites
-        self.receivedInvites.removeAll()
-        if let receivedInvitesData = data["receivedInvites"] as? [[String: Any]] {
-            for inviteData in receivedInvitesData {
-                if let invite = Invite.fromDTO(inviteData, owner: self) {
-                    self.receivedInvites.append(invite)
+        if data.keys.contains("receivedInvites") {
+            self.receivedInvites.removeAll()
+            if let receivedInvitesData = data["receivedInvites"] as? [[String: Any]] {
+                for inviteData in receivedInvitesData {
+                    if let invite = Invite.fromDTO(inviteData, owner: self) {
+                        self.receivedInvites.append(invite)
+                    }
                 }
             }
         }
 
         // Process sent invites
-        self.sentInvites.removeAll()
-        if let sentInvitesData = data["sentInvites"] as? [[String: Any]] {
-            for inviteData in sentInvitesData {
-                if let invite = Invite.fromDTO(inviteData, owner: self) {
-                    self.sentInvites.append(invite)
+        if data.keys.contains("sentInvites") {
+            self.sentInvites.removeAll()
+            if let sentInvitesData = data["sentInvites"] as? [[String: Any]] {
+                for inviteData in sentInvitesData {
+                    if let invite = Invite.fromDTO(inviteData, owner: self) {
+                        self.sentInvites.append(invite)
+                    }
                 }
             }
         }

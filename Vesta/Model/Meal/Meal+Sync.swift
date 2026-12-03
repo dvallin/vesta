@@ -6,12 +6,14 @@ extension Meal {
     func toDTO() -> [String: Any] {
         var dto: [String: Any] = [
             "entityType": "Meal",
+            "localRevision": localRevision,
             "uid": uid,
             "ownerId": owner?.uid ?? "",
             "isShared": isShared,
 
             "scalingFactor": scalingFactor,
             "mealType": mealType.rawValue,
+            "cachedRecipeTitle": cachedRecipeTitle as Any,
             "deletedAt": deletedAt as Any,
             "expireAt": expireAt as Any,
         ]
@@ -35,7 +37,9 @@ extension Meal {
         if dto.keys.contains("expireAt") {
             self.expireAt = dto["expireAt"] as? Date
         }
-        self.isShared = dto["isShared"] as? Bool ?? false
+        if let isShared = dto["isShared"] as? Bool {
+            self.isShared = isShared
+        }
 
         if let scalingFactor = dto["scalingFactor"] as? Double {
             self.scalingFactor = scalingFactor
@@ -45,6 +49,11 @@ extension Meal {
             let mealType = MealType(rawValue: mealTypeRaw)
         {
             self.mealType = mealType
+        }
+        
+        // Handle cachedRecipeTitle: if key is present, set it (even if nil)
+        if dto.keys.contains("cachedRecipeTitle") {
+            self.cachedRecipeTitle = dto["cachedRecipeTitle"] as? String
         }
     }
 }

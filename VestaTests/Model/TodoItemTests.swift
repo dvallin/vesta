@@ -45,6 +45,31 @@ final class TodoItemTests: XCTestCase {
         XCTAssertTrue(todoItem.dirty, "New item should be marked as dirty")
     }
 
+    func testCreateTodoItemWithMealAndShoppingListItem() throws {
+        // Arrange
+        let meal = Meal(
+            scalingFactor: 1.0, todoItem: nil, recipe: nil, mealType: .dinner, owner: user)
+        let shoppingListItem = ShoppingListItem(
+            name: "Milk", todoItem: nil, owner: user)
+
+        // Act
+        let todoItem = TodoItem.create(
+            title: "Test Task",
+            details: "Test Details",
+            meal: meal,
+            shoppingListItem: shoppingListItem,
+            owner: user
+        )
+        context.insert(todoItem)
+
+        // Assert
+        XCTAssertTrue(
+            todoItem.meal === meal, "create() should pass meal through to the item")
+        XCTAssertTrue(
+            todoItem.shoppingListItem === shoppingListItem,
+            "create() should pass shoppingListItem through to the item")
+    }
+
     // MARK: - Property Update Tests
 
     func testSetTitle() throws {
@@ -152,6 +177,84 @@ final class TodoItemTests: XCTestCase {
             todoItem.dirty, "Item should be marked as dirty after recurrence interval change")
     }
 
+    // MARK: - Recurrence Interval Validation Tests
+
+    func testIsValidRecurrenceInterval() throws {
+        XCTAssertTrue(TodoItem.isValidRecurrenceInterval(nil), "nil means default (1)")
+        XCTAssertTrue(TodoItem.isValidRecurrenceInterval(1))
+        XCTAssertTrue(TodoItem.isValidRecurrenceInterval(5))
+        XCTAssertFalse(TodoItem.isValidRecurrenceInterval(0), "0 must be rejected")
+        XCTAssertFalse(TodoItem.isValidRecurrenceInterval(-1), "negative values must be rejected")
+    }
+
+    func testSetRecurrenceIntervalRejectsZero() throws {
+        // Arrange
+        let todoItem = TodoItem(
+            title: "Task", details: "Details", recurrenceInterval: 2, owner: user!)
+        context.insert(todoItem)
+        todoItem.markAsSynced()
+
+        // Act
+        todoItem.setRecurrenceInterval(recurrenceInterval: 0, currentUser: user)
+
+        // Assert
+        XCTAssertEqual(todoItem.recurrenceInterval, 2, "Invalid interval 0 must be ignored")
+        XCTAssertFalse(todoItem.dirty, "Rejected change must not mark the item dirty")
+    }
+
+    func testSetRecurrenceIntervalRejectsNegative() throws {
+        // Arrange
+        let todoItem = TodoItem(
+            title: "Task", details: "Details", recurrenceInterval: 2, owner: user!)
+        context.insert(todoItem)
+        todoItem.markAsSynced()
+
+        // Act
+        todoItem.setRecurrenceInterval(recurrenceInterval: -3, currentUser: user)
+
+        // Assert
+        XCTAssertEqual(todoItem.recurrenceInterval, 2, "Negative interval must be ignored")
+        XCTAssertFalse(todoItem.dirty, "Rejected change must not mark the item dirty")
+    }
+
+    func testSetRecurrenceIntervalAcceptsNil() throws {
+        // Arrange
+        let todoItem = TodoItem(
+            title: "Task", details: "Details", recurrenceInterval: 2, owner: user!)
+        context.insert(todoItem)
+        todoItem.markAsSynced()
+
+        // Act
+        todoItem.setRecurrenceInterval(recurrenceInterval: nil, currentUser: user)
+
+        // Assert
+        XCTAssertNil(todoItem.recurrenceInterval)
+        XCTAssertTrue(todoItem.dirty)
+    }
+
+    func testUpdateFromDTOSanitizesInvalidRecurrenceInterval() throws {
+        // Arrange
+        let todoItem = TodoItem(title: "Task", details: "Details", owner: user!)
+        context.insert(todoItem)
+
+        // Act - zero
+        todoItem.update(from: ["recurrenceInterval": 0])
+        XCTAssertNil(todoItem.recurrenceInterval, "Interval 0 from sync must be sanitized to nil")
+
+        // Act - negative
+        todoItem.update(from: ["recurrenceInterval": -7])
+        XCTAssertNil(
+            todoItem.recurrenceInterval, "Negative interval from sync must be sanitized to nil")
+
+        // Act - valid value passes through
+        todoItem.update(from: ["recurrenceInterval": 3])
+        XCTAssertEqual(todoItem.recurrenceInterval, 3)
+
+        // Act - explicit nil clears
+        todoItem.update(from: ["recurrenceInterval": NSNull()])
+        XCTAssertNil(todoItem.recurrenceInterval)
+    }
+
     func testSetIgnoreTimeComponent() throws {
         // Arrange
         let todoItem = TodoItem(
@@ -196,6 +299,152 @@ final class TodoItemTests: XCTestCase {
         // Assert
         XCTAssertEqual(todoItem.category?.name, "Test Category")
         XCTAssertTrue(todoItem.dirty, "Item should be marked as dirty after category change")
+    }
+
+    // MARK: - Undo Last Event Tests
+
+    func testUndoLastEventRestoresNilDueDate() throws {
+        // Arrange - recurring item without a due date
+        let todoItem = TodoItem(
+            title: "Task",
+            details: "Details",
+            dueDate: nil,
+            recurrenceFrequency: .daily,
+            recurrenceType: .flexible,
+            recurrenceInterval: 1,
+            owner: user!
+        )
+        context.insert(todoItem)
+
+        // Act - completing computes a new due date
+        todoItem.markAsDone(currentUser: user)
+        XCTAssertNotNil(todoItem.dueDate, "Completion should have computed a due date")
+
+        todoItem.undoLastEvent()
+
+        // Assert - the nil due date must be restored
+        XCTAssertNil(todoItem.dueDate, "Undo should restore the previous nil due date")
+        XCTAssertTrue(todoItem.events.isEmpty, "Undo should remove the last event")
+    }
+
+    func testUndoLastEventRestoresRescheduleDate() throws {
+        // Arrange
+        let calendar = Calendar.current
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: Date())!
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: Date())!
+        let todoItem = TodoItem(
+            title: "Task",
+            details: "Details",
+            dueDate: yesterday,
+            recurrenceFrequency: .weekly,
+            recurrenceType: .fixed,
+            recurrenceInterval: 1,
+            owner: user!
+        )
+        context.insert(todoItem)
+        todoItem.setRescheduleDate(rescheduleDate: tomorrow, currentUser: user)
+
+        // Act
+        todoItem.markAsDone(currentUser: user)
+        XCTAssertNil(todoItem.rescheduleDate, "Completion clears the reschedule date")
+
+        todoItem.undoLastEvent()
+
+        // Assert
+        XCTAssertEqual(
+            todoItem.rescheduleDate, tomorrow, "Undo should restore the reschedule date")
+        XCTAssertEqual(todoItem.dueDate, yesterday, "Undo should restore the due date")
+    }
+
+    func testUndoLastEventMarksAsDirty() throws {
+        // Arrange
+        let todoItem = TodoItem(
+            title: "Task",
+            details: "Details",
+            dueDate: Date(),
+            owner: user!
+        )
+        context.insert(todoItem)
+
+        // Act
+        todoItem.markAsDone(currentUser: user)
+        XCTAssertTrue(todoItem.isCompleted)
+        todoItem.markAsSynced()  // simulate sync after completion
+
+        todoItem.undoLastEvent()
+
+        // Assert
+        XCTAssertFalse(todoItem.isCompleted, "Undo should restore completion state")
+        XCTAssertTrue(todoItem.dirty, "Undo must mark the item as dirty so the undo syncs")
+    }
+
+    func testUndoLastEventWithNoEventsIsNoOp() throws {
+        // Arrange
+        let todoItem = TodoItem(title: "Task", details: "Details", owner: user!)
+        context.insert(todoItem)
+        todoItem.markAsSynced()
+
+        // Act & Assert - should not crash or change state
+        todoItem.undoLastEvent()
+        XCTAssertFalse(todoItem.isCompleted)
+        XCTAssertFalse(todoItem.dirty)
+    }
+
+    // MARK: - Unfreeze Tests
+
+    func testUnfreezeClearsRescheduleDateAndMarksDirty() throws {
+        // Arrange - owner on holiday since 3 days ago, freezable category
+        let calendar = Calendar.current
+        user.isOnHoliday = true
+        user.holidayStartDate = calendar.date(byAdding: .day, value: -3, to: Date())!
+        let category = TodoItemCategory(name: "Home", isFreezable: true)
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: Date())!
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: Date())!
+        let todoItem = TodoItem(
+            title: "Frozen Task",
+            details: "Details",
+            dueDate: yesterday,
+            rescheduleDate: tomorrow,
+            category: category,
+            owner: user!
+        )
+        context.insert(todoItem)
+        XCTAssertTrue(todoItem.isFrozen, "Item should be frozen for this test")
+        todoItem.markAsSynced()
+
+        // Act
+        todoItem.unfreeze(currentUser: user)
+
+        // Assert
+        XCTAssertNil(
+            todoItem.rescheduleDate, "Unfreeze must clear a stale reschedule date")
+        XCTAssertTrue(todoItem.dirty, "Unfreeze must mark the item as dirty")
+        // Due date shifted by the 3 holiday days
+        let expected = calendar.date(byAdding: .day, value: 3, to: yesterday)!
+        XCTAssertEqual(
+            calendar.startOfDay(for: todoItem.dueDate!), calendar.startOfDay(for: expected))
+    }
+
+    func testUnfreezeWithoutDueDateStillMarksDirty() throws {
+        // Arrange - no due date, but a stale reschedule date
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date())!
+        let todoItem = TodoItem(
+            title: "Frozen Task",
+            details: "Details",
+            dueDate: nil,
+            rescheduleDate: tomorrow,
+            owner: user!
+        )
+        context.insert(todoItem)
+        todoItem.markAsSynced()
+
+        // Act
+        todoItem.unfreeze(currentUser: user)
+
+        // Assert
+        XCTAssertNil(todoItem.rescheduleDate, "Unfreeze must clear a stale reschedule date")
+        XCTAssertTrue(
+            todoItem.dirty, "Unfreeze must mark the item dirty even without a due date")
     }
 
     // MARK: - Date Status Tests
@@ -730,7 +979,7 @@ final class TodoItemTests: XCTestCase {
         XCTAssertEqual(deadline, plus8h)
     }
 
-    func testIsWithinStreakTolerance() throws {
+    func testIsCompletedOnTime() throws {
         let calendar = Calendar.current
         let dueDate = calendar.startOfDay(for: Date())
         let task = TodoItem(
@@ -743,13 +992,13 @@ final class TodoItemTests: XCTestCase {
             owner: user
         )
 
-        // Completing before end of day should be within tolerance
+        // Completing before end of day should be on time
         let sameDay = dueDate.addingTimeInterval(12 * 3600)  // noon
-        XCTAssertTrue(task.isWithinStreakTolerance(date: sameDay, targetDate: dueDate))
+        XCTAssertTrue(task.isCompletedOnTime(completedAt: sameDay, for: dueDate))
 
-        // Completing the next day should NOT be within tolerance
+        // Completing the next day should NOT be on time
         let nextDay = calendar.date(byAdding: .day, value: 1, to: dueDate)!
             .addingTimeInterval(3600)
-        XCTAssertFalse(task.isWithinStreakTolerance(date: nextDay, targetDate: dueDate))
+        XCTAssertFalse(task.isCompletedOnTime(completedAt: nextDay, for: dueDate))
     }
 }

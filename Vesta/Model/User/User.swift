@@ -33,6 +33,8 @@ class User: SyncableEntity {
 
     var deletedAt: Date? = nil
     var expireAt: Date? = nil
+    var lastDirtiedAt: Date? = nil
+    var localRevision: Int = 0
 
     init(
         uid: String, email: String? = nil, displayName: String? = nil,

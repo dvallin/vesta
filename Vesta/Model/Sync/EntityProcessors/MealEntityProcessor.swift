@@ -52,108 +52,36 @@ class MealEntityProcessor: BaseEntityProcessor, EntityProcessor {
 
                 meal = Meal(
                     scalingFactor: scalingFactor,
-                    todoItem: nil,  // Will be updated later based on references
-                    recipe: nil,  // Will be updated later based on references
+                    todoItem: nil,  // Will be reconciled below
+                    recipe: nil,  // Will be reconciled below
                     mealType: mealType,
-                    owner: nil  // Will be updated later based on references
+                    owner: nil  // Will be reconciled below
                 )
                 meal.uid = uid
                 modelContext.insert(meal)
+                // Built from a remote document, not from a local edit: nothing to push back.
+                meal.markAsCreatedFromRemote(revision: SyncConflictResolution.revision(of: data))
                 self.logger.debug("Created new Meal with UID: \(uid), type: \(mealType.rawValue)")
             }
 
             // Update properties
-            meal.update(from: data)
-            self.logger.debug("Updated properties for Meal: \(uid)")
-
-            // Update owner if available
-            if let ownerId = data["ownerId"] as? String {
-                if ownerId != meal.owner?.uid {
-                    if let owner = try? users.fetchUnique(withUID: ownerId) {
-                        meal.owner = owner
-                        self.logger.debug("Set owner \(ownerId) for Meal: \(uid)")
-                    } else {
-                        self.logger.debug(
-                            "Failed to find owner with UID \(ownerId) for Meal: \(uid)")
-                    }
-                }
-            } else if meal.owner != nil {
-                self.logger.debug("Removing owner from Meal: \(uid)")
-                meal.owner = nil
+            let decision = meal.applyIfNewer(data)
+            if decision == .ignore {
+                self.logger.debug("Ignoring stale Meal document: \(uid)")
+                continue
             }
 
-            // Process recipe reference if available
-            if let recipeUID = data["recipeId"] as? String {
-                if recipeUID != meal.recipe?.uid {
-                    if let recipe = try? recipes.fetchUnique(withUID: recipeUID) {
-                        meal.recipe = recipe
-                        self.logger.debug("Set recipe \(recipeUID) for Meal: \(uid)")
-                    } else {
-                        self.logger.debug(
-                            "Failed to find recipe with UID \(recipeUID) for Meal: \(uid)")
-                    }
-                }
-            } else if meal.recipe != nil {
-                self.logger.debug("Removing recipe from Meal: \(uid)")
-                meal.recipe = nil
-            }
+            // Reconcile relationships
+            reconcileRef(\.owner, of: meal, from: data, key: "ownerId", fetch: users.fetchUnique)
+            reconcileRef(\.recipe, of: meal, from: data, key: "recipeId", fetch: recipes.fetchUnique)
+            reconcileRef(
+                \.todoItem, of: meal, from: data, key: "todoItemId", fetch: todoItems.fetchUnique)
+            reconcileMany(
+                \.shoppingListItems, of: meal, from: data, key: "shoppingListItemIds",
+                fetchMany: shoppingItems.fetchMany)
 
-            // Process todoItem reference if available
-            if let todoItemUID = data["todoItemId"] as? String {
-                if todoItemUID != meal.todoItem?.uid {
-                    if let todoItem = try? todoItems.fetchUnique(withUID: todoItemUID) {
-                        meal.todoItem = todoItem
-                        self.logger.debug("Set todoItem \(todoItemUID) for Meal: \(uid)")
-                    } else {
-                        self.logger.debug(
-                            "Failed to find todoItem with UID \(todoItemUID) for Meal: \(uid)")
-                    }
-                }
-            } else if meal.todoItem != nil {
-                self.logger.debug("Removing todoItem from Meal: \(uid)")
-                meal.todoItem = nil
-            }
-
-            // Process shopping list items
-            if let shoppingItemIds = data["shoppingListItemIds"] as? [String],
-                !shoppingItemIds.isEmpty
-            {
-                self.logger.debug(
-                    "Processing \(shoppingItemIds.count) shopping list items for Meal: \(uid)")
-
-                let currentItemIds = Set(meal.shoppingListItems.compactMap { $0.uid })
-                let newItemIds = Set(shoppingItemIds).subtracting(currentItemIds)
-
-                if !newItemIds.isEmpty {
-                    if let newItems = try? shoppingItems.fetchMany(
-                        withUIDs: Array(newItemIds)
-                    ) {
-                        meal.shoppingListItems.append(contentsOf: newItems)
-                        self.logger.debug(
-                            "Added \(newItems.count) new shopping items to Meal: \(uid)")
-                    } else {
-                        self.logger.debug(
-                            "Failed to find any of the \(newItemIds.count) new shopping items for Meal: \(uid)"
-                        )
-                    }
-                }
-
-                // Remove items that are no longer associated with this meal
-                let initialCount = meal.shoppingListItems.count
-                meal.shoppingListItems.removeAll { item in
-                    return !shoppingItemIds.contains(item.uid)
-                }
-                let removedCount = initialCount - meal.shoppingListItems.count
-                if removedCount > 0 {
-                    self.logger.debug("Removed \(removedCount) shopping items from Meal: \(uid)")
-                }
-            } else if !meal.shoppingListItems.isEmpty {
-                self.logger.debug(
-                    "Clearing all \(meal.shoppingListItems.count) shopping items from Meal: \(uid)")
-                meal.shoppingListItems.removeAll()
-            }
-
-            meal.markAsSynced()
+            // The pending state is deliberately NOT cleared here. Only the push that
+            // carried a revision may acknowledge it — see `SyncConflictResolution`.
             self.logger.debug("Successfully processed Meal: \(uid)")
         }
     }

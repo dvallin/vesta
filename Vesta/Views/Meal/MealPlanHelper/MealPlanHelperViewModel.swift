@@ -27,6 +27,7 @@ struct MealProposal: Identifiable {
 @Observable class MealPlanHelperViewModel {
     private var modelContext: ModelContext?
     private var auth: UserAuthService?
+    private var syncService: SyncService?
     private var categoryService: TodoItemCategoryService?
 
     var proposals: [MealProposal] = []
@@ -56,10 +57,13 @@ struct MealProposal: Identifiable {
         }
     }
 
-    func configureEnvironment(_ context: ModelContext, _ auth: UserAuthService) {
+    func configureEnvironment(
+        _ context: ModelContext, _ auth: UserAuthService, syncService: SyncService? = nil
+    ) {
         self.modelContext = context
         self.categoryService = TodoItemCategoryService(modelContext: context)
         self.auth = auth
+        self.syncService = syncService
     }
 
     /// Number of weeks to look back for frequency analysis
@@ -284,6 +288,9 @@ struct MealProposal: Identifiable {
             context.insert(todoItem)
             context.insert(meal)
             try context.save()
+
+            NotificationManager.shared.scheduleNotification(for: todoItem)
+            Task { await syncService?.pushLocalChanges() }
 
             // Mark as accepted and add to planned meals
             proposals[index].isAccepted = true

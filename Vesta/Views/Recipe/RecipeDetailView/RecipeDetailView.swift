@@ -5,6 +5,7 @@ struct RecipeDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var auth: UserAuthService
+    @EnvironmentObject private var syncService: SyncService
     @State private var viewModel: RecipeDetailViewModel
 
     @State private var ingredientName: String = ""
@@ -269,7 +270,7 @@ struct RecipeDetailView: View {
             Text(viewModel.validationMessage)
         }
         .onAppear {
-            viewModel.configureEnvironment(modelContext, dismiss, auth)
+            viewModel.configureEnvironment(modelContext, dismiss, auth, syncService: syncService)
         }
         .sheet(item: $editingIngredient) { ingredient in
             IngredientEditSheet(

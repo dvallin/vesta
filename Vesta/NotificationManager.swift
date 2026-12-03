@@ -1,26 +1,61 @@
 import UserNotifications
+import os
 
 class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationManager()
+    private static let logger = Logger(subsystem: "com.app.Vesta", category: "NotificationManager")
 
     private override init() {
         super.init()
     }
 
-    func requestAuthorization() {
+    /// Configures the notification center delegate. Must be called at launch so
+    /// notification taps (deep links) and foreground banners work. Never prompts.
+    func setUp() {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    /// Requests authorization if the status is undetermined and returns whether
+    /// notifications are authorized. This is where the system permission prompt
+    /// is shown — lazily, at the first moment a reminder would be scheduled.
+    private func requestAuthorizationIfNeeded() async -> Bool {
         let center = UNUserNotificationCenter.current()
-        center.delegate = self
-        center.requestAuthorization(options: [.alert, .badge, .sound]) {
-            granted, error in
-            if granted {
-                print("Notification permission granted")
-            } else if let error = error {
-                print("Notification permission error: \(error)")
+        switch await center.notificationSettings().authorizationStatus {
+        case .authorized, .provisional, .ephemeral:
+            return true
+        case .denied:
+            return false
+        case .notDetermined:
+            do {
+                let granted = try await center.requestAuthorization(options: [
+                    .alert, .badge, .sound,
+                ])
+                if granted {
+                    Self.logger.info("Notification permission granted")
+                }
+                return granted
+            } catch {
+                Self.logger.error("Notification permission error: \(error.localizedDescription)")
+                return false
             }
+        @unknown default:
+            return false
         }
     }
 
-    func scheduleNotification(for item: TodoItem) {
+    /// Whether notifications are authorized, without prompting.
+    private func isAuthorized() async -> Bool {
+        switch await UNUserNotificationCenter.current().notificationSettings()
+            .authorizationStatus
+        {
+        case .authorized, .provisional, .ephemeral:
+            return true
+        default:
+            return false
+        }
+    }
+
+    func scheduleNotification(for item: TodoItem, promptIfNeeded: Bool = true) {
         // Cancel any existing notification for this item
         cancelNotification(for: item)
 
@@ -28,49 +63,52 @@ class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         let effectiveDueDate = item.rescheduleDate ?? item.dueDate
         guard let dueDate = effectiveDueDate, !item.isCompleted else { return }
 
-        let content = UNMutableNotificationContent()
-        content.title = Self.notificationTitle(for: dueDate)
-        content.body = Self.notificationBody(for: item)
-        content.sound = .default
-        content.userInfo = ["todoItemUID": item.uid]
+        // Don't notify all-day items
+        guard !item.ignoreTimeComponent else { return }
 
-        let calendar = Calendar.current
+        // For time-specific items, notify 15 minutes before
+        let triggerDate = dueDate.addingTimeInterval(-15 * 60)
 
-        if item.ignoreTimeComponent {
-            // Don't notify those todo items. They are all-day events.
-        } else {
-            // For time-specific items, notify 15 minutes before
-            let triggerDate = dueDate.addingTimeInterval(-15 * 60)
+        // Only schedule if the trigger time is in the future
+        guard triggerDate > Date() else { return }
 
-            // Only schedule if the trigger time is in the future
-            if triggerDate > Date() {
-                let components = calendar.dateComponents(
-                    [.year, .month, .day, .hour, .minute], from: triggerDate)
-                let trigger = UNCalendarNotificationTrigger(
-                    dateMatching: components, repeats: false)
-                scheduleNotificationRequest(for: item, content: content, trigger: trigger)
+        // Extract Sendable values before going async — TodoItem is a
+        // main-actor SwiftData model and must not cross into the Task.
+        let identifier = notificationIdentifier(for: item)
+        let title = Self.notificationTitle(for: dueDate)
+        let body = Self.notificationBody(for: item)
+        let uid = item.uid
+
+        Task {
+            let authorized =
+                promptIfNeeded
+                ? await requestAuthorizationIfNeeded()
+                : await isAuthorized()
+            guard authorized else { return }
+
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.sound = .default
+            content.userInfo = ["todoItemUID": uid]
+
+            let components = Calendar.current.dateComponents(
+                [.year, .month, .day, .hour, .minute], from: triggerDate)
+            let trigger = UNCalendarNotificationTrigger(
+                dateMatching: components, repeats: false)
+            let request = UNNotificationRequest(
+                identifier: identifier, content: content, trigger: trigger)
+
+            do {
+                try await UNUserNotificationCenter.current().add(request)
+            } catch {
+                Self.logger.error("Error scheduling notification: \(error.localizedDescription)")
             }
         }
     }
 
     private func notificationIdentifier(for item: TodoItem) -> String {
         return "todo_\(item.uid)"
-    }
-
-    private func scheduleNotificationRequest(
-        for item: TodoItem,
-        content: UNNotificationContent,
-        trigger: UNNotificationTrigger
-    ) {
-        let identifier = notificationIdentifier(for: item)
-        let request = UNNotificationRequest(
-            identifier: identifier, content: content, trigger: trigger)
-
-        UNUserNotificationCenter.current().add(request) { error in
-            if let error = error {
-                print("Error scheduling notification: \(error)")
-            }
-        }
     }
 
     // Helper to generate a concise notification title.

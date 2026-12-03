@@ -3,6 +3,7 @@ import SwiftUI
 
 struct RecipeReadView: View {
     @EnvironmentObject private var auth: UserAuthService
+    @EnvironmentObject private var syncService: SyncService
     @Environment(\.modelContext) private var modelContext
 
     @State private var isPresentingEditView = false
@@ -58,6 +59,8 @@ struct RecipeReadView: View {
                         withAnimation {
                             recipe.toggleFavorite(currentUser: currentUser)
                         }
+                        try? modelContext.save()
+                        Task { await syncService.pushLocalChanges() }
                         HapticFeedbackManager.shared.generateImpactFeedback(style: .light)
                     } label: {
                         Label(
@@ -66,7 +69,7 @@ struct RecipeReadView: View {
                         )
                         .foregroundColor(recipe.isFavorite ? .red : .secondary)
                     }
-                    if APIKeyManager.hasAPIKey {
+                    if FeatureFlags.aiRecipeGeneration, APIKeyManager.hasAPIKey {
                         Button {
                             isPresentingGenerationView = true
                         } label: {

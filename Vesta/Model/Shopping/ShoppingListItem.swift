@@ -17,6 +17,8 @@ class ShoppingListItem: SyncableEntity {
 
     var deletedAt: Date? = nil
     var expireAt: Date? = nil
+    var lastDirtiedAt: Date? = nil
+    var localRevision: Int = 0
 
     @Relationship(deleteRule: .nullify, inverse: \TodoItem.shoppingListItem)
     var todoItem: TodoItem?
@@ -40,6 +42,7 @@ class ShoppingListItem: SyncableEntity {
         self.todoItem = todoItem
         self.meals = []
         self.owner = owner
+        self.isShared = owner?.shareShoppingItems ?? false
         self.dirty = true
     }
 

@@ -1,9 +1,13 @@
 import Foundation
 import SwiftData
 import SwiftUI
+import os
 
 @Observable class CategoryManagementViewModel {
     var modelContext: ModelContext?
+    private var auth: UserAuthService?
+    private var syncService: SyncService?
+    private let logger = Logger(subsystem: "com.app.Vesta", category: "CategoryManagement")
 
     // UI State
     var categoryToEdit: TodoItemCategory?
@@ -14,9 +18,13 @@ import SwiftUI
     var categoryToDelete: TodoItemCategory?
 
     func configureContext(
-        _ context: ModelContext
+        _ context: ModelContext,
+        auth: UserAuthService? = nil,
+        syncService: SyncService? = nil
     ) {
         self.modelContext = context
+        self.auth = auth
+        self.syncService = syncService
     }
 
     func editCategory(_ category: TodoItemCategory, newName: String) {
@@ -24,6 +32,10 @@ import SwiftUI
         guard !trimmedName.isEmpty else { return }
 
         category.name = trimmedName
+        for item in category.todoItems {
+            item.markAsDirty()
+        }
+        auth?.currentUser?.markAsDirty()
 
         if let context = modelContext {
             saveContext(context)
@@ -33,6 +45,7 @@ import SwiftUI
     func deleteCategory(_ category: TodoItemCategory) {
         guard let context = modelContext else { return }
         context.delete(category)
+        auth?.currentUser?.markAsDirty()
         saveContext(context)
     }
 
@@ -44,6 +57,7 @@ import SwiftUI
                 context.delete(category)
             }
         }
+        auth?.currentUser?.markAsDirty()
 
         saveContext(context)
     }
@@ -61,15 +75,17 @@ import SwiftUI
     func toggleFreezable(category: TodoItemCategory, isFreezable: Bool) {
         guard let context = modelContext else { return }
         category.isFreezable = isFreezable
+        auth?.currentUser?.markAsDirty()
         saveContext(context)
     }
 
     private func saveContext(_ context: ModelContext) {
         do {
             try context.save()
+            Task { await syncService?.pushLocalChanges() }
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .success)
         } catch {
-            print("Failed to save context: \(error)")
+            logger.error("Failed to save context: \(error.localizedDescription)")
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .error)
         }
     }

@@ -157,4 +157,47 @@ extension FirebaseAPIClient: InviteAPIClient {
         }
         .eraseToAnyPublisher()
     }
+
+    /// Removes a friend symmetrically from both users' `friendIds` arrays
+    func removeFriend(currentUserUid: String, friendUid: String) -> AnyPublisher<Void, Error> {
+        logger.info("Removing friend \(friendUid) for user \(currentUserUid)")
+
+        return Future<Void, Error> { [weak self] promise in
+            guard let self = self else {
+                promise(.failure(FirebaseError.unknown))
+                return
+            }
+
+            let batch = self.db.batch()
+
+            let currentUserRef = self.db.collection("users").document(currentUserUid)
+            batch.updateData(
+                [
+                    "friendIds": FieldValue.arrayRemove([friendUid]),
+                    "lastModified": FieldValue.serverTimestamp(),
+                ], forDocument: currentUserRef)
+
+            let friendRef = self.db.collection("users").document(friendUid)
+            batch.updateData(
+                [
+                    "friendIds": FieldValue.arrayRemove([currentUserUid]),
+                    "lastModified": FieldValue.serverTimestamp(),
+                ], forDocument: friendRef)
+
+            batch.commit { error in
+                if let error = error {
+                    self.logger.error(
+                        "Failed to remove friend: \(error.localizedDescription, privacy: .public)"
+                    )
+                    promise(.failure(error))
+                } else {
+                    self.logger.info(
+                        "Successfully removed friend relationship between \(currentUserUid) and \(friendUid)"
+                    )
+                    promise(.success(()))
+                }
+            }
+        }
+        .eraseToAnyPublisher()
+    }
 }

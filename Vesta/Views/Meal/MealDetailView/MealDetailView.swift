@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MealDetailView: View {
     @EnvironmentObject private var auth: UserAuthService
+    @EnvironmentObject private var syncService: SyncService
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @State private var viewModel: MealDetailViewModel
@@ -19,6 +20,20 @@ struct MealDetailView: View {
                         RecipeContentView(
                             recipe: recipe, scalingFactor: viewModel.meal.scalingFactor
                         )
+                    } else {
+                        VStack(spacing: 12) {
+                            Image(systemName: "exclamationmark.triangle")
+                                .font(.largeTitle)
+                                .foregroundColor(.orange)
+                            Text(viewModel.meal.cachedRecipeTitle ?? NSLocalizedString("Recipe Deleted", comment: "Placeholder for deleted recipe"))
+                                .font(.headline)
+                            Text(NSLocalizedString("The recipe for this meal has been deleted. You can still see the meal details below.", comment: "Explanation for deleted recipe"))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .padding()
+                        .frame(maxWidth: .infinity)
                     }
                     HStack {
                         Text(
@@ -112,7 +127,7 @@ struct MealDetailView: View {
                 #endif
             }
             .onAppear {
-                viewModel.configureEnvironment(modelContext, dismiss, auth)
+                viewModel.configureEnvironment(modelContext, dismiss, auth, syncService: syncService)
             }
         }
     }
