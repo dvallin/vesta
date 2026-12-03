@@ -262,8 +262,8 @@ private func fetchDirty<T: PersistentModel & SyncableEntity>(_ type: T.Type) thr
             return
         }
 
-        self.logger.info("Setting up real-time subscription for user: \(currentUser.uid)")
-
+        // The Firebase API client logs this at info level when the listener is attached,
+        // so we deliberately do not log it here again to avoid duplicate log lines.
         realTimeSubscription = apiClient.subscribeToEntityUpdates(
             for: currentUser.uid,
             onUpdate: { [weak self] entityData in
