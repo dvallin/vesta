@@ -2230,6 +2230,9 @@
         }
       }
     },
+    "Allow others to find me by email" : {
+      "comment" : "Discoverable toggle"
+    },
     "Already have an account? Sign In" : {
       "comment" : "Switch to sign in button",
       "localizations" : {
@@ -4824,6 +4827,9 @@
         }
       }
     },
+    "Discard & Sign Out" : {
+      "comment" : "Discard changes and sign out button"
+    },
     "Discard Changes?" : {
       "comment" : "Alert title\nDiscard changes alert title",
       "localizations" : {
@@ -6640,6 +6646,9 @@
           }
         }
       }
+    },
+    "Failed to clear local data. Please try again." : {
+      "comment" : "Error toast when local data wipe fails during sign out"
     },
     "Failed to decline invite" : {
       "comment" : "Decline error\nDecline invite error",
@@ -12602,6 +12611,12 @@
         }
       }
     },
+    "Privacy" : {
+      "comment" : "Privacy section header"
+    },
+    "Privacy Policy" : {
+      "comment" : "Privacy policy link"
+    },
     "Profile" : {
       "comment" : "Tab title profile\nUser profile screen title",
       "localizations" : {
@@ -15553,6 +15568,9 @@
           }
         }
       }
+    },
+    "Some changes could not be synced. Signing out will discard them permanently. Stay signed in to retry, or discard and sign out." : {
+      "comment" : "Unsynced changes sign-out alert message"
     },
     "Sort" : {
       "comment" : "Sort menu button",
@@ -18796,6 +18814,9 @@
         }
       }
     },
+    "Unsynced Changes" : {
+      "comment" : "Unsynced changes sign-out alert title"
+    },
     "User not authenticated" : {
       "comment" : "Authentication error",
       "localizations" : {
@@ -19097,6 +19118,9 @@
           }
         }
       }
+    },
+    "When enabled, other signed-in users can find you by searching for your email address. When disabled, you can only be added by friends who already know your user ID." : {
+      "comment" : "Discoverable toggle description"
     },
     "Will be deleted: %d items" : {
       "comment" : "Will be deleted count",

@@ -12,10 +12,15 @@ import os
     var selectedCategories: [TodoItemCategory] = []
     var isOnHoliday: Bool = false
     var holidayStartDate: Date? = nil
+    var discoverable: Bool = false
 
     // Friend removal flow state
     var friendToRemove: User?
     var isPresentingRemoveFriendConfirmation = false
+
+    // Sign-out with unsynced changes flow state
+    var isPresentingUnsyncedChangesAlert = false
+    var isSignOutInProgress = false
 
     // Account deletion flow state
     var isPresentingDeleteAccountConfirmation = false
@@ -65,6 +70,7 @@ import os
             self.selectedCategories = currentUser.shareTodoItemCategories
             self.isOnHoliday = currentUser.isOnHoliday
             self.holidayStartDate = currentUser.holidayStartDate
+            self.discoverable = currentUser.discoverable
         }
     }
 
@@ -75,6 +81,7 @@ import os
         currentUser.shareMeals = shareMeals
         currentUser.shareShoppingItems = shareShoppingItems
         currentUser.shareTodoItemCategories = selectedCategories
+        currentUser.discoverable = discoverable
 
         // Unfreeze all frozen todo items when coming back from holiday if status changed
         if !isOnHoliday && currentUser.isOnHoliday {
@@ -183,42 +190,114 @@ import os
 
     // MARK: - Sign Out & Account Deletion
 
-    func signOut() {
-        Task { @MainActor [weak self] in
-            guard let self = self else { return }
+    /// Initiates sign-out. Stops sync and attempts to flush pending changes.
+    /// If the flush fails while dirty entities remain, presents a confirmation
+    /// dialog instead of silently discarding them.
+    @MainActor
+    func signOut() async {
+        guard !isSignOutInProgress else { return }
+        isSignOutInProgress = true
+        defer { isSignOutInProgress = false }
 
-            // 1. Stop periodic sync and push any pending dirty changes best-effort
-            self.syncService?.stopSync()
-            _ = await self.syncService?.pushLocalChanges()
+        // 1. Stop periodic sync and attempt to push pending dirty changes
+        self.syncService?.stopSync()
+        let outcome = await self.syncService?.pushLocalChanges() ?? .nothingToPush
 
-            // 2. Wipe local store, pending notifications, and sync watermarks so
-            //    a subsequent sign-in on this device starts with a clean slate
-            if let context = self.modelContext {
-                do {
-                    try LocalDataReset.wipeInMemoryStore(
-                        modelContext: context,
-                        clearAPIKey: false
-                    )
-                } catch {
-                    self.logger.error(
-                        "Failed to wipe local data on sign out: \(error.localizedDescription)")
-                }
+        // 2. If the push failed and dirty entities remain, ask the user
+        //    before wiping data that has not reached the server.
+        if outcome == .failed, hasDirtyEntities() {
+            self.isPresentingUnsyncedChangesAlert = true
+            return
+        }
+
+        // 3. Push succeeded (or nothing was pending): wipe and sign out.
+        await performLocalWipeAndSignOut()
+    }
+
+    /// Confirms discarding unsynced changes and completing sign-out.
+    /// Called from the "Discard & Sign Out" action in the unsynced-changes alert.
+    @MainActor
+    func confirmDiscardAndSignOut() async {
+        self.isPresentingUnsyncedChangesAlert = false
+        await performLocalWipeAndSignOut()
+    }
+
+    /// Wipes the local store and signs out of Firebase Auth.
+    /// Handles wipe failures by surfacing an error toast rather than proceeding
+    /// to sign out with a half-wiped store.
+    @MainActor
+    private func performLocalWipeAndSignOut() async {
+        guard let context = self.modelContext else { return }
+
+        do {
+            try LocalDataReset.wipeInMemoryStore(
+                modelContext: context,
+                clearAPIKey: false
+            )
+        } catch {
+            self.logger.error(
+                "Failed to wipe local data on sign out: \(error.localizedDescription)")
+            self.showToast(
+                message: NSLocalizedString(
+                    "Failed to clear local data. Please try again.",
+                    comment: "Error toast when local data wipe fails during sign out"))
+            return
+        }
+
+        // Wipe succeeded — now sign out of Firebase Auth.
+        self.auth?.signOut()
+            .sink(
+                receiveCompletion: { [weak self] completion in
+                    if case .failure(let error) = completion {
+                        self?.logger.error("Sign out failed: \(error.localizedDescription)")
+                        self?.showToast(
+                            message: NSLocalizedString(
+                                "Sign out failed", comment: "Sign out error toast"))
+                    }
+                },
+                receiveValue: {}
+            )
+            .store(in: &self.cancellables)
+    }
+
+    /// Returns true when any synced entity type has a locally dirty (unsynced) record.
+    private func hasDirtyEntities() -> Bool {
+        guard let context = modelContext else { return false }
+        let types: [any PersistentModel.Type] = [
+            User.self, TodoItem.self, Recipe.self, Meal.self, ShoppingListItem.self,
+        ]
+        for type in types {
+            do {
+                let count = try dirtyCount(for: type, in: context)
+                if count > 0 { return true }
+            } catch {
+                logger.error("Failed to count dirty entities: \(error.localizedDescription)")
             }
+        }
+        return false
+    }
 
-            // 3. Sign out of Firebase Auth
-            self.auth?.signOut()
-                .sink(
-                    receiveCompletion: { [weak self] completion in
-                        if case .failure(let error) = completion {
-                            self?.logger.error("Sign out failed: \(error.localizedDescription)")
-                            self?.showToast(
-                                message: NSLocalizedString(
-                                    "Sign out failed", comment: "Sign out error toast"))
-                        }
-                    },
-                    receiveValue: {}
-                )
-                .store(in: &self.cancellables)
+    private func dirtyCount(
+        for type: any PersistentModel.Type, in context: ModelContext
+    ) throws -> Int {
+        switch type {
+        case is User.Type:
+            return try context.fetchCount(FetchDescriptor<User>(
+                predicate: #Predicate { $0.dirty == true }))
+        case is TodoItem.Type:
+            return try context.fetchCount(FetchDescriptor<TodoItem>(
+                predicate: #Predicate { $0.dirty == true }))
+        case is Recipe.Type:
+            return try context.fetchCount(FetchDescriptor<Recipe>(
+                predicate: #Predicate { $0.dirty == true }))
+        case is Meal.Type:
+            return try context.fetchCount(FetchDescriptor<Meal>(
+                predicate: #Predicate { $0.dirty == true }))
+        case is ShoppingListItem.Type:
+            return try context.fetchCount(FetchDescriptor<ShoppingListItem>(
+                predicate: #Predicate { $0.dirty == true }))
+        default:
+            return 0
         }
     }
 

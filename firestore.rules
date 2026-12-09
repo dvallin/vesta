@@ -127,12 +127,13 @@ service cloud.firestore {
 
     // Public, searchable user directory. Contains only non-sensitive profile
     // fields; the write rule guarantees nothing else can ever be stored here.
+    // Read access is restricted to users who have opted in to being discoverable.
     match /userDirectory/{userId} {
-      allow read: if isAuthenticated();
+      allow read: if isAuthenticated() && resource.data.discoverable == true;
       allow create, update: if isOwner(userId)
         && request.resource.data.keys().hasOnly(
              ['uid', 'email', 'displayName', 'photoURL',
-              'emailLowercase', 'displayNameLowercase'])
+              'emailLowercase', 'displayNameLowercase', 'discoverable'])
         && request.resource.data.uid == userId;
       allow delete: if isOwner(userId);
     }

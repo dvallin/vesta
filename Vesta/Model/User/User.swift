@@ -24,6 +24,7 @@ class User: SyncableEntity {
     var shareTodoItemCategories: [TodoItemCategory] = []
     var isOnHoliday: Bool = false
     var holidayStartDate: Date?
+    var discoverable: Bool = false
 
     @Relationship(deleteRule: .noAction)
     var owner: User? = nil

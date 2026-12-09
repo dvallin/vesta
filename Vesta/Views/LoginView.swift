@@ -85,6 +85,14 @@ struct LoginView: View {
                         errorMessage = nil
                     }
                 }
+
+                Section {
+                    Link(
+                        NSLocalizedString("Privacy Policy", comment: "Privacy policy link"),
+                        destination: AppConstants.privacyPolicyURL
+                    )
+                    .font(.footnote)
+                }
             }
             .navigationTitle(
                 isSignUp

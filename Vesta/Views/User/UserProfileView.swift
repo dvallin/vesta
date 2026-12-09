@@ -30,6 +30,10 @@ struct UserProfileView: View {
 
                     Divider()
 
+                    privacySection
+
+                    Divider()
+
                     if FeatureFlags.aiRecipeGeneration {
                         aiConfigurationSection
 
@@ -103,6 +107,27 @@ struct UserProfileView: View {
                         ?? viewModel.friendToRemove?.email
                         ?? NSLocalizedString("this user", comment: "Fallback friend name")
                 ))
+        }
+        .alert(
+            NSLocalizedString(
+                "Unsynced Changes", comment: "Unsynced changes sign-out alert title"),
+            isPresented: $viewModel.isPresentingUnsyncedChangesAlert
+        ) {
+            Button(
+                NSLocalizedString(
+                    "Discard & Sign Out", comment: "Discard changes and sign out button"),
+                role: .destructive
+            ) {
+                Task { await viewModel.confirmDiscardAndSignOut() }
+            }
+            Button(NSLocalizedString("Cancel", comment: "Cancel button"), role: .cancel) {
+                viewModel.isPresentingUnsyncedChangesAlert = false
+            }
+        } message: {
+            Text(
+                NSLocalizedString(
+                    "Some changes could not be synced. Signing out will discard them permanently. Stay signed in to retry, or discard and sign out.",
+                    comment: "Unsynced changes sign-out alert message"))
         }
         .toast(messages: $viewModel.toastMessages)
         .onAppear {
@@ -283,6 +308,32 @@ struct UserProfileView: View {
         }
     }
 
+    private var privacySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(
+                NSLocalizedString(
+                    "Privacy", comment: "Privacy section header")
+            )
+            .font(.headline)
+
+            Toggle(
+                NSLocalizedString(
+                    "Allow others to find me by email",
+                    comment: "Discoverable toggle"),
+                isOn: $viewModel.discoverable
+            )
+            .padding(.vertical, 5)
+
+            Text(
+                NSLocalizedString(
+                    "When enabled, other signed-in users can find you by searching for your email address. When disabled, you can only be added by friends who already know your user ID.",
+                    comment: "Discoverable toggle description")
+            )
+            .font(.caption)
+            .foregroundColor(.secondary)
+        }
+    }
+
     private var aiConfigurationSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(NSLocalizedString("AI Configuration", comment: "AI config section header"))
@@ -361,6 +412,23 @@ struct UserProfileView: View {
             )
             .font(.headline)
 
+            Link(destination: AppConstants.privacyPolicyURL) {
+                HStack {
+                    Image(systemName: "doc.text")
+                        .foregroundColor(.accentColor)
+                    Text(
+                        NSLocalizedString(
+                            "Privacy Policy", comment: "Privacy policy link")
+                    )
+                    Spacer()
+                    Image(systemName: "arrow.up.right.square")
+                        .foregroundColor(.secondary)
+                        .font(.caption)
+                }
+                .padding(.vertical, 5)
+            }
+            .buttonStyle(PlainButtonStyle())
+
             NavigationLink(destination: TrashBinView()) {
                 HStack {
                     Image(systemName: "trash.circle")
@@ -379,7 +447,7 @@ struct UserProfileView: View {
             .buttonStyle(PlainButtonStyle())
 
             Button(action: {
-                viewModel.signOut()
+                Task { await viewModel.signOut() }
             }) {
                 HStack {
                     Image(systemName: "rectangle.portrait.and.arrow.right")

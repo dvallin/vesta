@@ -6,7 +6,7 @@ extension User {
     /// The Firestore rules only allow these keys, so nothing private can ever leak there.
     /// Nil fields are omitted to keep directory documents minimal.
     func directoryDTO() -> [String: Any] {
-        var dto: [String: Any] = ["uid": uid]
+        var dto: [String: Any] = ["uid": uid, "discoverable": discoverable]
         if let email = email {
             dto["email"] = email
             dto["emailLowercase"] = email.lowercased()
@@ -49,6 +49,8 @@ extension User {
         dto["shareShoppingItems"] = shareShoppingItems ?? false
         dto["shareTodoItemCategoryNames"] = shareTodoItemCategories.map { $0.name }
         dto["sharedCategories"] = shareTodoItemCategories.map { $0.toDTO() }
+
+        dto["discoverable"] = discoverable
 
         dto["friendIds"] = friends.compactMap { $0.uid }
         dto["receivedInvites"] = receivedInvites.map { $0.toDTO() }
@@ -104,6 +106,10 @@ extension User {
 
         if let shareShoppingItems = data["shareShoppingItems"] as? Bool {
             self.shareShoppingItems = shareShoppingItems
+        }
+
+        if let discoverable = data["discoverable"] as? Bool {
+            self.discoverable = discoverable
         }
 
         if data.keys.contains("holidayStartDate") {
