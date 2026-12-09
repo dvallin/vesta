@@ -41,8 +41,10 @@ If you use the friend/sharing features we additionally store:
 - Your sharing preferences (which data categories you share with friends)
 
 A public, minimal **user directory** entry (UID, email, display name, photo URL)
-exists so other users can find you to send invites. It is visible to all
-signed-in users. It is deleted together with your account.
+is created when you sign up. By default, this entry is **not visible** to other
+users. You can opt in to being discoverable in your profile settings. When
+enabled, other signed-in users can find you by searching for your email address.
+The entry is deleted together with your account.
 
 ### 2.4 Data Stored Locally Only
 The following data never leaves your device (except as part of your device's
@@ -104,6 +106,10 @@ We keep your data for as long as your account exists.
 Residual references to your user ID can remain in friends' accounts (e.g. an
 entry in their friend list) until they remove you; these references contain no
 personal details beyond the identifier.
+
+**Invitation cleanup:** When you delete your account, any invitations you sent
+or received are removed from your friends' records. This prevents your email
+address and display name from persisting in their invite lists after deletion.
 
 ## 7. Your Rights
 

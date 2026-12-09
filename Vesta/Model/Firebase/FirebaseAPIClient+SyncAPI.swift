@@ -500,6 +500,11 @@ extension FirebaseAPIClient: SyncAPIClient {
     /// Only non-sensitive, searchable fields; nil/NSNull values are omitted.
     private func directoryDTO(from userDTO: [String: Any], uid: String) -> [String: Any] {
         var dto: [String: Any] = ["uid": uid]
+        if let discoverable = userDTO["discoverable"] as? Bool {
+            dto["discoverable"] = discoverable
+        } else {
+            dto["discoverable"] = false
+        }
         if let email = userDTO["email"] as? String {
             dto["email"] = email
             dto["emailLowercase"] = email.lowercased()

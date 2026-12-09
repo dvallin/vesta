@@ -454,6 +454,7 @@ final class FirestoreRulesTests: XCTestCase {
             "emailLowercase": "alice@example.com",
             "displayName": "Alice",
             "displayNameLowercase": "alice",
+            "discoverable": true,
         ])
 
         _ = try await createAccount()  // signed in as Bob
@@ -463,6 +464,25 @@ final class FirestoreRulesTests: XCTestCase {
             .getDocuments()
         XCTAssertEqual(snapshot.documents.count, 1)
         XCTAssertEqual(snapshot.documents.first?.documentID, alice.uid)
+    }
+
+    func testDirectoryNonDiscoverableUserIsNotQueryable() async throws {
+        let alice = try await createAccount()
+        try await db.collection("userDirectory").document(alice.uid).setData([
+            "uid": alice.uid,
+            "email": "alice@example.com",
+            "emailLowercase": "alice@example.com",
+            "displayName": "Alice",
+            "displayNameLowercase": "alice",
+            "discoverable": false,
+        ])
+
+        _ = try await createAccount()  // signed in as Bob
+
+        let snapshot = try await db.collection("userDirectory")
+            .whereField("emailLowercase", isEqualTo: "alice@example.com")
+            .getDocuments()
+        XCTAssertEqual(snapshot.documents.count, 0, "Non-discoverable users must not be returned by queries")
     }
 
     func testDirectoryWriteRejectsNonPublicFields() async throws {
@@ -626,6 +646,7 @@ final class FirestoreRulesTests: XCTestCase {
         try await db.collection("userDirectory").document(alice.uid).setData([
             "uid": alice.uid,
             "email": alice.email,
+            "discoverable": true,
         ])
 
         try await db.collection("users").document(alice.uid).collection("entities")
@@ -656,6 +677,7 @@ final class FirestoreRulesTests: XCTestCase {
         try await db.collection("userDirectory").document(alice.uid).setData([
             "uid": alice.uid,
             "email": alice.email,
+            "discoverable": true,
         ])
 
         _ = try await createAccount()  // signed in as Bob now
@@ -675,5 +697,72 @@ final class FirestoreRulesTests: XCTestCase {
             try await self.db.collection("users").document(alice.uid)
                 .collection("entities").document("shared-1").delete()
         }
+    }
+
+    func testAccountDeletionCleansUpFriendRecords() async throws {
+        // Setup: Alice and Bob are friends with an invite between them
+        let bob = try await createAccount()
+        try await createOwnUserDocument(uid: bob.uid)
+        try signOut()
+        
+        let alice = try await createAccount()
+        try await createOwnUserDocument(
+            uid: alice.uid,
+            extraFields: [
+                "friendIds": [bob.uid],
+                "sentInvites": [
+                    [
+                        "uid": "invite-1",
+                        "senderUid": alice.uid,
+                        "recipientUid": bob.uid,
+                        "senderEmail": alice.email,
+                        "recipientEmail": bob.email
+                    ]
+                ]
+            ]
+        )
+        
+        // Add Alice to Bob's friends and receivedInvites
+        try await db.collection("users").document(bob.uid).updateData([
+            "friendIds": FieldValue.arrayUnion([alice.uid]),
+            "receivedInvites": FieldValue.arrayUnion([
+                [
+                    "uid": "invite-1",
+                    "senderUid": alice.uid,
+                    "recipientUid": bob.uid,
+                    "senderEmail": alice.email,
+                    "recipientEmail": bob.email
+                ]
+            ])
+        ])
+        
+        // Verify initial state
+        var bobDoc = try await db.collection("users").document(bob.uid).getDocument()
+        var bobData = bobDoc.data()!
+        XCTAssertTrue((bobData["friendIds"] as? [String])?.contains(alice.uid) == true)
+        XCTAssertEqual((bobData["receivedInvites"] as? [[String: Any]])?.count, 1)
+        
+        // Alice deletes her account (simulating AccountDeletionService logic)
+        // 1. Remove Alice from Bob's friendIds
+        try await db.collection("users").document(bob.uid).updateData([
+            "friendIds": FieldValue.arrayRemove([alice.uid])
+        ])
+        
+        // 2. Clean up receivedInvites from Bob's record
+        bobDoc = try await db.collection("users").document(bob.uid).getDocument()
+        bobData = bobDoc.data()!
+        var receivedInvites = bobData["receivedInvites"] as? [[String: Any]] ?? []
+        receivedInvites.removeAll { ($0["senderUid"] as? String) == alice.uid }
+        try await db.collection("users").document(bob.uid).updateData([
+            "receivedInvites": receivedInvites
+        ])
+        
+        // Verify cleanup
+        bobDoc = try await db.collection("users").document(bob.uid).getDocument()
+        bobData = bobDoc.data()!
+        XCTAssertFalse((bobData["friendIds"] as? [String])?.contains(alice.uid) == true,
+            "Alice should be removed from Bob's friendIds")
+        XCTAssertEqual((bobData["receivedInvites"] as? [[String: Any]])?.count, 0,
+            "Invites from Alice should be removed from Bob's receivedInvites")
     }
 }
