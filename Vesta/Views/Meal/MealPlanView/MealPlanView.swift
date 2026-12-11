@@ -5,9 +5,13 @@ struct MealPlanView: View {
     @EnvironmentObject private var auth: UserAuthService
     @EnvironmentObject private var syncService: SyncService
     @Environment(\.modelContext) private var modelContext
-    @Query<Meal>(
-        filter: #Predicate { meal in meal.deletedAt == nil }
-    ) private var meals: [Meal]
+    @Query<Meal> private var allMeals: [Meal]
+
+    // Filter in computed property to avoid SwiftData predicate issues with
+    // optional property comparisons in Release builds
+    private var meals: [Meal] {
+        allMeals.filter { $0.deletedAt == nil }
+    }
 
     @State var viewModel = MealPlanViewModel()
 

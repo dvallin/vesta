@@ -6,12 +6,18 @@ struct AddMealView: View {
     @EnvironmentObject private var syncService: SyncService
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
-    @Query<Recipe>(
-        filter: #Predicate { recipe in recipe.deletedAt == nil },
-    ) private var recipes: [Recipe]
-    @Query<Meal>(
-        filter: #Predicate { recipe in recipe.deletedAt == nil },
-    ) private var meals: [Meal]
+    @Query<Recipe> private var allRecipesRaw: [Recipe]
+    @Query<Meal> private var allMealsRaw: [Meal]
+
+    // Filter in computed properties to avoid SwiftData predicate issues with
+    // optional property comparisons in Release builds
+    private var recipes: [Recipe] {
+        allRecipesRaw.filter { $0.deletedAt == nil }
+    }
+
+    private var meals: [Meal] {
+        allMealsRaw.filter { $0.deletedAt == nil }
+    }
 
     @State private var recipeViewModel = RecipeListViewModel()
     @State private var mealViewModel = AddMealViewModel()

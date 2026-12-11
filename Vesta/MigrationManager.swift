@@ -44,11 +44,12 @@ struct MigrationManager {
         // Remove all pending notifications and re-schedule from current data
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
 
-        let descriptor = FetchDescriptor<TodoItem>(
-            predicate: #Predicate<TodoItem> { !$0.isCompleted && $0.deletedAt == nil }
-        )
+        // Fetch all todos and filter in memory to avoid SwiftData predicate issues
+        // with optional property comparisons in Release builds
+        let descriptor = FetchDescriptor<TodoItem>()
         do {
-            let todoItems = try context.fetch(descriptor)
+            let allTodoItems = try context.fetch(descriptor)
+            let todoItems = allTodoItems.filter { !$0.isCompleted && $0.deletedAt == nil }
             for item in todoItems {
                 // Maintenance path: never trigger the permission prompt here.
                 NotificationManager.shared.scheduleNotification(for: item, promptIfNeeded: false)

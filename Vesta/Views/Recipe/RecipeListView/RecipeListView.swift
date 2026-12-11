@@ -25,9 +25,13 @@ struct RecipeListView: View {
     @EnvironmentObject private var auth: UserAuthService
     @EnvironmentObject private var syncService: SyncService
     @Environment(\.modelContext) private var modelContext
-    @Query<Recipe>(
-        filter: #Predicate { recipe in recipe.deletedAt == nil },
-    ) private var recipes: [Recipe]
+    @Query<Recipe> private var allRecipes: [Recipe]
+
+    // Filter in computed property to avoid SwiftData predicate issues with
+    // optional property comparisons in Release builds
+    private var recipes: [Recipe] {
+        allRecipes.filter { $0.deletedAt == nil }
+    }
 
     @State private var viewModel = RecipeListViewModel()
     @State private var isSearchActive = false
