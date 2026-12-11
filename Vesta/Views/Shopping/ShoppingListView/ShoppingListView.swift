@@ -5,13 +5,9 @@ struct ShoppingListView: View {
     @Environment(\.modelContext) private var modelContext
     @EnvironmentObject private var auth: UserAuthService
     @EnvironmentObject private var syncService: SyncService
-    @Query<ShoppingListItem> private var allShoppingItems: [ShoppingListItem]
-
-    // Filter in computed property to avoid SwiftData predicate issues with
-    // optional property comparisons in Release builds
-    private var shoppingItems: [ShoppingListItem] {
-        allShoppingItems.filter { $0.deletedAt == nil }
-    }
+    @Query<ShoppingListItem>(
+        filter: #Predicate { item in item.deletedAt == nil }
+    ) private var shoppingItems: [ShoppingListItem]
 
     @State var viewModel: ShoppingListViewModel
 
