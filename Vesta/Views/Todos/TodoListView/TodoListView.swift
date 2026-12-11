@@ -57,10 +57,10 @@ struct TodoListView: View {
         #endif
         .onReceive(deepLinkManager.$pendingTodoItemUID) { uid in
             guard let uid = uid else { return }
-            let descriptor = FetchDescriptor<TodoItem>(
-                predicate: #Predicate<TodoItem> { $0.uid == uid }
-            )
-            if let item = try? modelContext.fetch(descriptor).first {
+            // Fetch without predicate to avoid #Predicate macro issues in Release builds
+            let descriptor = FetchDescriptor<TodoItem>()
+            if let allItems = try? modelContext.fetch(descriptor),
+               let item = allItems.first(where: { $0.uid == uid }) {
                 viewModel.selectedTodoItem = item
             }
             deepLinkManager.pendingTodoItemUID = nil

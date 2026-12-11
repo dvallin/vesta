@@ -10,19 +10,15 @@ class TodoItemService {
 
     /// Fetch a todo item by its unique identifier
     func fetchUnique(withUID uid: String) throws -> TodoItem? {
-        let descriptor = FetchDescriptor<TodoItem>(
-            predicate: #Predicate<TodoItem> { $0.uid == uid })
-        let items = try modelContext.fetch(descriptor)
-        return items.first
+        // Fetch without predicate to avoid #Predicate macro issues in Release builds
+        let allItems = try modelContext.fetch(FetchDescriptor<TodoItem>())
+        return allItems.first { $0.uid == uid }
     }
 
     /// Fetch all todo items owned by a specific user
     func fetchByOwnerId(_ ownerId: String) throws -> [TodoItem] {
-        let descriptor = FetchDescriptor<TodoItem>(
-            predicate: #Predicate<TodoItem> { item in
-                item.owner?.uid == ownerId
-            }
-        )
-        return try modelContext.fetch(descriptor)
+        // Fetch without predicate to avoid #Predicate macro issues in Release builds
+        let allItems = try modelContext.fetch(FetchDescriptor<TodoItem>())
+        return allItems.filter { $0.owner?.uid == ownerId }
     }
 }

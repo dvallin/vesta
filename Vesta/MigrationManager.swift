@@ -16,14 +16,12 @@ struct MigrationManager {
     
     /// Backfills cachedRecipeTitle for existing meals that don't have it yet
     static func backfillCachedRecipeTitles(in context: ModelContext) {
-        let descriptor = FetchDescriptor<Meal>(
-            predicate: #Predicate<Meal> { meal in
-                meal.cachedRecipeTitle == nil
-            }
-        )
+        // Fetch without predicate to avoid #Predicate macro issues in Release builds
+        let descriptor = FetchDescriptor<Meal>()
         
         do {
-            let meals = try context.fetch(descriptor)
+            let allMeals = try context.fetch(descriptor)
+            let meals = allMeals.filter { $0.cachedRecipeTitle == nil }
             var updatedCount = 0
             for meal in meals {
                 if let recipe = meal.recipe {
@@ -44,11 +42,11 @@ struct MigrationManager {
         // Remove all pending notifications and re-schedule from current data
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
 
-        let descriptor = FetchDescriptor<TodoItem>(
-            predicate: #Predicate<TodoItem> { !$0.isCompleted && $0.deletedAt == nil }
-        )
+        // Fetch without predicate to avoid #Predicate macro issues in Release builds
+        let descriptor = FetchDescriptor<TodoItem>()
         do {
-            let todoItems = try context.fetch(descriptor)
+            let allTodoItems = try context.fetch(descriptor)
+            let todoItems = allTodoItems.filter { !$0.isCompleted && $0.deletedAt == nil }
             for item in todoItems {
                 // Maintenance path: never trigger the permission prompt here.
                 NotificationManager.shared.scheduleNotification(for: item, promptIfNeeded: false)

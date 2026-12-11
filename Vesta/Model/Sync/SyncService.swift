@@ -241,7 +241,9 @@ private static let syncedEntityTypes: [any PersistentModel.Type] = [
 ]
 
 private func fetchDirty<T: PersistentModel & SyncableEntity>(_ type: T.Type) throws -> [T] {
-        try modelContext.fetch(FetchDescriptor<T>(predicate: #Predicate<T> { $0.dirty == true }))
+        // Fetch without predicate to avoid #Predicate macro issues with generic types in Release builds
+        let allEntities = try modelContext.fetch(FetchDescriptor<T>())
+        return allEntities.filter { $0.dirty }
     }
 
     private func processReceivedEntities(_ entityData: [String: [[String: Any]]]) async throws {

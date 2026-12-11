@@ -16,15 +16,15 @@ class UserService {
 
     /// Fetch a user by their unique identifier
     func fetchUnique(withUID uid: String) throws -> User? {
-        let descriptor = FetchDescriptor<User>(predicate: #Predicate<User> { $0.uid == uid })
-        let users = try modelContext.fetch(descriptor)
-        return users.first
+        // Fetch without predicate to avoid #Predicate macro issues in Release builds
+        let allUsers = try modelContext.fetch(FetchDescriptor<User>())
+        return allUsers.first { $0.uid == uid }
     }
 
     /// Fetch multiple users by their unique identifiers
     func fetchMany(withUIDs uids: [String]) throws -> [User] {
-        let descriptor = FetchDescriptor<User>(
-            predicate: #Predicate<User> { uids.contains($0.uid) })
-        return try modelContext.fetch(descriptor)
+        // Fetch without predicate to avoid #Predicate macro issues in Release builds
+        let allUsers = try modelContext.fetch(FetchDescriptor<User>())
+        return allUsers.filter { uids.contains($0.uid) }
     }
 }
