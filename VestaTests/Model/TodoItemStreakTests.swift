@@ -49,14 +49,15 @@ final class TodoItemStreakTests: XCTestCase {
 
     @discardableResult
     private func addEvent(
-        to item: TodoItem, type: TodoEventType, completedAt: Date, previousDueDate: Date?
+        to item: TodoItem, type: TodoEventType, completedAt: Date, previousDueDate: Date?,
+        previousRescheduleDate: Date? = nil
     ) -> TodoEvent {
         let event = TodoEvent(
             eventType: type,
             completedAt: completedAt,
             todoItem: item,
             previousDueDate: previousDueDate,
-            previousRescheduleDate: nil
+            previousRescheduleDate: previousRescheduleDate
         )
         item.events.append(event)
         return event
@@ -198,5 +199,63 @@ final class TodoItemStreakTests: XCTestCase {
 
         XCTAssertEqual(item.currentStreak, 2, "Flexible recurrence must not apply gap detection")
         XCTAssertEqual(item.bestStreak, 2)
+    }
+
+    // MARK: - Rescheduled completions
+
+    func testRescheduledCompletionIsLate() throws {
+        let item = makeDailyFixedItem()
+        // Completed on the due day, but the occurrence was moved a day later
+        addEvent(
+            to: item, type: .completed, completedAt: noon(-1), previousDueDate: day(-1),
+            previousRescheduleDate: day(0))
+
+        XCTAssertEqual(item.currentStreak, 0, "A rescheduled completion must count as late")
+    }
+
+    func testCompletionRescheduledBeforeDueCountsAsOnTime() throws {
+        let item = makeDailyFixedItem()
+        // Finished early: the occurrence due tomorrow was rescheduled to two days ago
+        addEvent(
+            to: item, type: .completed, completedAt: noon(-2), previousDueDate: day(0),
+            previousRescheduleDate: day(-2))
+
+        XCTAssertEqual(
+            item.currentStreak, 1,
+            "Finishing an occurrence before its due date keeps the streak")
+    }
+
+    func testRescheduleToSameDayDoesNotBreakStreak() throws {
+        let item = makeDailyFixedItem()
+        addEvent(
+            to: item, type: .completed, completedAt: noon(-1), previousDueDate: day(-1),
+            previousRescheduleDate: day(-1))
+
+        XCTAssertEqual(item.currentStreak, 1, "A reschedule to the same date is a no-op")
+    }
+
+    func testRescheduledCompletionIsLateDespiteStreakTolerance() throws {
+        let item = TodoItem(
+            title: "Evening Habit",
+            details: "",
+            dueDate: today,
+            recurrenceFrequency: .daily,
+            recurrenceType: .fixed,
+            recurrenceInterval: 1,
+            ignoreTimeComponent: false,
+            owner: user!
+        )
+        context.insert(item)
+
+        let dueDate = day(-1).addingTimeInterval(20 * 3600)  // yesterday 20:00
+        // Today 02:00 - inside the +8h tolerance of the original due date
+        let completedAt = dueDate.addingTimeInterval(6 * 3600)
+        addEvent(
+            to: item, type: .completed, completedAt: completedAt, previousDueDate: dueDate,
+            previousRescheduleDate: day(0).addingTimeInterval(20 * 3600))
+
+        XCTAssertEqual(
+            item.currentStreak, 0,
+            "Rescheduling must make the completion late even inside the tolerance")
     }
 }

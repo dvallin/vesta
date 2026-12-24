@@ -7,11 +7,65 @@ struct MigrationManager {
     private static let logger = Logger(subsystem: "com.app.Vesta", category: "MigrationManager")
 
     static func migrate(in context: ModelContext, currentUser: User) {
+        reconcileLinkedDeletionStates(in: context, currentUser: currentUser)
         #if DEBUG
             validateRelationshipIntegrity(in: context)
         #endif
         refreshAllNotifications(in: context)
         backfillCachedRecipeTitles(in: context)
+    }
+
+    /// Keeps linked todo and child entities in the same trash state. The child's
+    /// visibility is authoritative when older undo/restore paths left them mismatched.
+    static func reconcileLinkedDeletionStates(in context: ModelContext, currentUser: User) {
+        do {
+            var repairedCount = 0
+            let meals = try context.fetch(FetchDescriptor<Meal>())
+            for meal in meals {
+                if reconcileDeletionState(of: meal, currentUser: currentUser) {
+                    repairedCount += 1
+                }
+            }
+
+            let shoppingItems = try context.fetch(FetchDescriptor<ShoppingListItem>())
+            for item in shoppingItems {
+                if reconcileDeletionState(of: item, currentUser: currentUser) {
+                    repairedCount += 1
+                }
+            }
+
+            if repairedCount > 0 {
+                try context.save()
+                logger.info("Reconciled deletion state for \(repairedCount) linked entity pairs")
+            }
+        } catch {
+            logger.error("Failed to reconcile linked deletion states: \(error.localizedDescription)")
+        }
+    }
+
+    private static func reconcileDeletionState(
+        of child: SyncableEntity, currentUser: User
+    ) -> Bool {
+        let todoItem: TodoItem?
+        switch child {
+        case let meal as Meal:
+            todoItem = meal.todoItem
+        case let shoppingItem as ShoppingListItem:
+            todoItem = shoppingItem.todoItem
+        default:
+            return false
+        }
+
+        guard let todoItem = todoItem else { return false }
+        if child.deletedAt == nil && todoItem.deletedAt != nil {
+            todoItem.restore(currentUser: currentUser)
+            return true
+        }
+        if child.deletedAt != nil && todoItem.deletedAt == nil {
+            todoItem.softDelete(currentUser: currentUser)
+            return true
+        }
+        return false
     }
     
     /// Backfills cachedRecipeTitle for existing meals that don't have it yet

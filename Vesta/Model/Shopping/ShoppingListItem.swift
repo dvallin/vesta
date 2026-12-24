@@ -27,7 +27,8 @@ class ShoppingListItem: SyncableEntity {
     var meals: [Meal]
 
     var isPurchased: Bool {
-        guard let todoItem = todoItem else { return false }
+        // Orphaned legacy items must not remain stuck in the active shopping list.
+        guard let todoItem = todoItem else { return true }
         return todoItem.isCompleted
     }
 
@@ -59,9 +60,12 @@ class ShoppingListItem: SyncableEntity {
     // MARK: - Soft Delete Operations
 
     func softDelete(currentUser: User) {
+        guard self.deletedAt == nil else { return }
+
         self.deletedAt = Date()
         self.setExpiration()
         self.markAsDirty()
+        self.todoItem?.softDelete(currentUser: currentUser)
     }
 
     func restore(currentUser: User) {
@@ -71,5 +75,6 @@ class ShoppingListItem: SyncableEntity {
         self.deletedAt = nil
         self.clearExpiration()
         self.markAsDirty()
+        self.todoItem?.restore(currentUser: currentUser)
     }
 }

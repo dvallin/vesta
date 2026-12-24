@@ -10012,6 +10012,17 @@
         }
       }
     },
+    "Moves only this occurrence. The repeat schedule stays unchanged." : {
+      "comment" : "Reschedule section footer",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Moves only this occurrence. The repeat schedule stays unchanged."
+          }
+        }
+      }
+    },
     "Name" : {
       "comment" : "Ingredient name field placeholder\nItem name field placeholder",
       "localizations" : {
@@ -13692,7 +13703,7 @@
       }
     },
     "Reschedule" : {
-      "comment" : "Confirm reschedule\nReschedule sheet title\nReschedule swipe action",
+      "comment" : "Confirm reschedule\nReschedule section header\nReschedule sheet title\nReschedule swipe action",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -13773,6 +13784,17 @@
         }
       }
     },
+    "Reschedule Date" : {
+      "comment" : "Reschedule date picker label",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Reschedule Date"
+          }
+        }
+      }
+    },
     "Reschedule task" : {
       "comment" : "Title of the reschedule dialog",
       "localizations" : {
@@ -13810,6 +13832,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新安排任务"
+          }
+        }
+      }
+    },
+    "Reschedule this occurrence" : {
+      "comment" : "Toggle to move only the current occurrence",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Reschedule this occurrence"
           }
         }
       }
