@@ -7,23 +7,75 @@ struct MigrationManager {
     private static let logger = Logger(subsystem: "com.app.Vesta", category: "MigrationManager")
 
     static func migrate(in context: ModelContext, currentUser: User) {
+        reconcileLinkedDeletionStates(in: context, currentUser: currentUser)
         #if DEBUG
             validateRelationshipIntegrity(in: context)
         #endif
         refreshAllNotifications(in: context)
         backfillCachedRecipeTitles(in: context)
     }
+
+    /// Keeps linked todo and child entities in the same trash state. The child's
+    /// visibility is authoritative when older undo/restore paths left them mismatched.
+    static func reconcileLinkedDeletionStates(in context: ModelContext, currentUser: User) {
+        do {
+            var repairedCount = 0
+            let meals = try context.fetch(FetchDescriptor<Meal>())
+            for meal in meals {
+                if reconcileDeletionState(of: meal, currentUser: currentUser) {
+                    repairedCount += 1
+                }
+            }
+
+            let shoppingItems = try context.fetch(FetchDescriptor<ShoppingListItem>())
+            for item in shoppingItems {
+                if reconcileDeletionState(of: item, currentUser: currentUser) {
+                    repairedCount += 1
+                }
+            }
+
+            if repairedCount > 0 {
+                try context.save()
+                logger.info("Reconciled deletion state for \(repairedCount) linked entity pairs")
+            }
+        } catch {
+            logger.error("Failed to reconcile linked deletion states: \(error.localizedDescription)")
+        }
+    }
+
+    private static func reconcileDeletionState(
+        of child: SyncableEntity, currentUser: User
+    ) -> Bool {
+        let todoItem: TodoItem?
+        switch child {
+        case let meal as Meal:
+            todoItem = meal.todoItem
+        case let shoppingItem as ShoppingListItem:
+            todoItem = shoppingItem.todoItem
+        default:
+            return false
+        }
+
+        guard let todoItem = todoItem else { return false }
+        if child.deletedAt == nil && todoItem.deletedAt != nil {
+            todoItem.restore(currentUser: currentUser)
+            return true
+        }
+        if child.deletedAt != nil && todoItem.deletedAt == nil {
+            todoItem.softDelete(currentUser: currentUser)
+            return true
+        }
+        return false
+    }
     
     /// Backfills cachedRecipeTitle for existing meals that don't have it yet
     static func backfillCachedRecipeTitles(in context: ModelContext) {
-        let descriptor = FetchDescriptor<Meal>(
-            predicate: #Predicate<Meal> { meal in
-                meal.cachedRecipeTitle == nil
-            }
-        )
+        // Fetch without predicate to avoid #Predicate macro issues in Release builds
+        let descriptor = FetchDescriptor<Meal>()
         
         do {
-            let meals = try context.fetch(descriptor)
+            let allMeals = try context.fetch(descriptor)
+            let meals = allMeals.filter { $0.cachedRecipeTitle == nil }
             var updatedCount = 0
             for meal in meals {
                 if let recipe = meal.recipe {
@@ -44,11 +96,11 @@ struct MigrationManager {
         // Remove all pending notifications and re-schedule from current data
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
 
-        let descriptor = FetchDescriptor<TodoItem>(
-            predicate: #Predicate<TodoItem> { !$0.isCompleted && $0.deletedAt == nil }
-        )
+        // Fetch without predicate to avoid #Predicate macro issues in Release builds
+        let descriptor = FetchDescriptor<TodoItem>()
         do {
-            let todoItems = try context.fetch(descriptor)
+            let allTodoItems = try context.fetch(descriptor)
+            let todoItems = allTodoItems.filter { !$0.isCompleted && $0.deletedAt == nil }
             for item in todoItems {
                 // Maintenance path: never trigger the permission prompt here.
                 NotificationManager.shared.scheduleNotification(for: item, promptIfNeeded: false)

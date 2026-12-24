@@ -12,12 +12,13 @@ class TodoItemCategoryService {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return nil }
 
+        // Fetch without predicate to avoid #Predicate macro issues in Release builds
         let fetchDescriptor = FetchDescriptor<TodoItemCategory>(
-            predicate: #Predicate { item in item.name == trimmedName },
             sortBy: []
         )
-
-        if let existingCategory = try? modelContext.fetch(fetchDescriptor).first {
+        
+        let allCategories = (try? modelContext.fetch(fetchDescriptor)) ?? []
+        if let existingCategory = allCategories.first(where: { $0.name == trimmedName }) {
             return existingCategory
         } else {
             let newCategory = TodoItemCategory(name: trimmedName)
@@ -35,14 +36,14 @@ class TodoItemCategoryService {
 
     func findMatchingCategories(startingWith prefix: String) -> [TodoItemCategory] {
         let trimmedPrefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        
+        // Fetch without predicate to avoid #Predicate macro issues in Release builds
         let fetchDescriptor = FetchDescriptor<TodoItemCategory>(
-            predicate: #Predicate { item in
-                item.name.starts(with: trimmedPrefix)
-            },
             sortBy: []
         )
 
-        return (try? modelContext.fetch(fetchDescriptor)) ?? []
+        let allCategories = (try? modelContext.fetch(fetchDescriptor)) ?? []
+        return allCategories.filter { $0.name.starts(with: trimmedPrefix) }
     }
 
     /// Upserts category definitions (name, color, isFreezable) from synced User DTO payloads.

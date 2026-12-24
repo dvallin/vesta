@@ -122,14 +122,20 @@ class Meal: SyncableEntity {
     // MARK: - Soft Delete Operations
 
     func softDelete(currentUser: User) {
+        guard self.deletedAt == nil else { return }
+
         self.deletedAt = Date()
         self.setExpiration()
         self.markAsDirty()
+        self.todoItem?.softDelete(currentUser: currentUser)
     }
 
     func restore(currentUser: User) {
+        guard self.deletedAt != nil else { return }
+
         self.deletedAt = nil
         self.clearExpiration()
         self.markAsDirty()
+        self.todoItem?.restore(currentUser: currentUser)
     }
 }

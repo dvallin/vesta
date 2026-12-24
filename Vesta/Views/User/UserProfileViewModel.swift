@@ -280,22 +280,23 @@ import os
     private func dirtyCount(
         for type: any PersistentModel.Type, in context: ModelContext
     ) throws -> Int {
+        // Fetch without predicate to avoid #Predicate macro issues in Release builds
         switch type {
         case is User.Type:
-            return try context.fetchCount(FetchDescriptor<User>(
-                predicate: #Predicate { $0.dirty == true }))
+            let all = try context.fetch(FetchDescriptor<User>())
+            return all.filter { $0.dirty }.count
         case is TodoItem.Type:
-            return try context.fetchCount(FetchDescriptor<TodoItem>(
-                predicate: #Predicate { $0.dirty == true }))
+            let all = try context.fetch(FetchDescriptor<TodoItem>())
+            return all.filter { $0.dirty }.count
         case is Recipe.Type:
-            return try context.fetchCount(FetchDescriptor<Recipe>(
-                predicate: #Predicate { $0.dirty == true }))
+            let all = try context.fetch(FetchDescriptor<Recipe>())
+            return all.filter { $0.dirty }.count
         case is Meal.Type:
-            return try context.fetchCount(FetchDescriptor<Meal>(
-                predicate: #Predicate { $0.dirty == true }))
+            let all = try context.fetch(FetchDescriptor<Meal>())
+            return all.filter { $0.dirty }.count
         case is ShoppingListItem.Type:
-            return try context.fetchCount(FetchDescriptor<ShoppingListItem>(
-                predicate: #Predicate { $0.dirty == true }))
+            let all = try context.fetch(FetchDescriptor<ShoppingListItem>())
+            return all.filter { $0.dirty }.count
         default:
             return 0
         }

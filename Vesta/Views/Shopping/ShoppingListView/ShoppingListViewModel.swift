@@ -85,7 +85,7 @@ import SwiftUI
         _ item: ShoppingListItem, undoAction: @escaping (ShoppingListItem, UUID) -> Void
     ) {
         guard let currentUser = auth?.currentUser else { return }
-        item.todoItem?.softDelete(currentUser: currentUser)
+        item.softDelete(currentUser: currentUser)
 
         if saveContext() {
             Task { await syncService?.pushLocalChanges() }

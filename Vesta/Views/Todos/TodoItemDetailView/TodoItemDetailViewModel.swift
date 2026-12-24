@@ -14,6 +14,7 @@ import SwiftUI
     var tempTitle: String
     var tempDetails: String
     var tempDueDate: Date?
+    var tempRescheduleDate: Date?
     var tempRecurrenceFrequency: RecurrenceFrequency?
     var tempRecurrenceInterval: Int?
     var tempRecurrenceType: RecurrenceType?
@@ -34,6 +35,7 @@ import SwiftUI
         self.tempTitle = item.title
         self.tempDetails = item.details
         self.tempDueDate = item.dueDate
+        self.tempRescheduleDate = item.rescheduleDate
         self.tempRecurrenceFrequency = item.recurrenceFrequency
         self.tempRecurrenceInterval = item.recurrenceInterval
         self.tempRecurrenceType = item.recurrenceType
@@ -57,6 +59,7 @@ import SwiftUI
 
     var isDirty: Bool {
         return tempTitle != item.title || tempDetails != item.details || tempDueDate != item.dueDate
+            || tempRescheduleDate != item.rescheduleDate
             || tempRecurrenceFrequency != item.recurrenceFrequency
             || tempRecurrenceInterval != item.recurrenceInterval
             || tempRecurrenceType != item.recurrenceType
@@ -70,6 +73,7 @@ import SwiftUI
     func markAsDone() {
         guard let currentUser = auth?.currentUser else { return }
         withAnimation {
+            applyReschedule(currentUser: currentUser)
             item.markAsDone(currentUser: currentUser)
             saveContext()
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .success)
@@ -81,6 +85,7 @@ import SwiftUI
         // Only allow skip if the item is recurring (skip is a no-op otherwise)
         guard item.recurrenceFrequency != nil else { return }
         withAnimation {
+            applyReschedule(currentUser: currentUser)
             item.skip(currentUser: currentUser)
             saveContext()
             HapticFeedbackManager.shared.generateNotificationFeedback(type: .warning)
@@ -150,7 +155,18 @@ import SwiftUI
             let categoryEntity = categoryService?.fetchOrCreate(named: tempCategory)
             item.setCategory(category: categoryEntity, currentUser: currentUser)
         }
+        applyReschedule(currentUser: currentUser)
         saveContext()
+    }
+
+    /// Applies the pending reschedule selection. The occurrence keeps the due
+    /// date's time of day; clearing it removes the occurrence-level move.
+    private func applyReschedule(currentUser: User) {
+        guard tempRescheduleDate != item.rescheduleDate else { return }
+        let target = tempRescheduleDate.map {
+            DateUtils.preserveTime(from: tempDueDate ?? item.dueDate, applying: $0) ?? $0
+        }
+        item.setRescheduleDate(rescheduleDate: target, currentUser: currentUser)
     }
 
     private func saveContext() {

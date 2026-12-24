@@ -15,31 +15,34 @@ struct TrashBinView: View {
     @State private var bulkOperationResult: (Int, String)?
     @State private var showingBulkResultAlert = false
 
-    // Reactive queries for soft-deleted items
-    @Query(
-        filter: #Predicate<TodoItem> { item in item.deletedAt != nil },
-        sort: \TodoItem.deletedAt
-    ) private var deletedTodos: [TodoItem]
+    // Reactive queries for all items (filtered in computed properties to avoid
+    // SwiftData predicate issues in Release builds)
+    @Query(sort: \TodoItem.deletedAt) private var allTodos: [TodoItem]
+    @Query(sort: \Meal.deletedAt) private var allMeals: [Meal]
+    @Query(sort: \Recipe.deletedAt) private var allRecipes: [Recipe]
+    @Query(sort: \ShoppingListItem.deletedAt) private var allShoppingItems: [ShoppingListItem]
+    @Query(sort: \User.deletedAt) private var allUsers: [User]
 
-    @Query(
-        filter: #Predicate<Meal> { item in item.deletedAt != nil },
-        sort: \Meal.deletedAt
-    ) private var deletedMeals: [Meal]
+    // Computed properties to filter soft-deleted items
+    private var deletedTodos: [TodoItem] {
+        allTodos.filter { $0.deletedAt != nil }
+    }
 
-    @Query(
-        filter: #Predicate<Recipe> { item in item.deletedAt != nil },
-        sort: \Recipe.deletedAt
-    ) private var deletedRecipes: [Recipe]
+    private var deletedMeals: [Meal] {
+        allMeals.filter { $0.deletedAt != nil }
+    }
 
-    @Query(
-        filter: #Predicate<ShoppingListItem> { item in item.deletedAt != nil },
-        sort: \ShoppingListItem.deletedAt
-    ) private var deletedShoppingItems: [ShoppingListItem]
+    private var deletedRecipes: [Recipe] {
+        allRecipes.filter { $0.deletedAt != nil }
+    }
 
-    @Query(
-        filter: #Predicate<User> { item in item.deletedAt != nil },
-        sort: \User.deletedAt
-    ) private var deletedUsers: [User]
+    private var deletedShoppingItems: [ShoppingListItem] {
+        allShoppingItems.filter { $0.deletedAt != nil }
+    }
+
+    private var deletedUsers: [User] {
+        allUsers.filter { $0.deletedAt != nil }
+    }
 
     private let logger = Logger(subsystem: "com.app.Vesta", category: "TrashBin")
 

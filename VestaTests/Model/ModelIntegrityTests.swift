@@ -41,7 +41,7 @@ final class ModelIntegrityTests: XCTestCase {
             "Ingredients should be deleted when their Recipe is deleted")
     }
 
-    func testDeleteRecipeCascadeToMeals() throws {
+    func testDeleteRecipePreservesMealAndTodo() throws {
         // Arrange
         let user = Fixtures.createUser()
         let recipe = Recipe(title: "Test Recipe", details: "Test Details", owner: user)
@@ -56,9 +56,12 @@ final class ModelIntegrityTests: XCTestCase {
         try context.save()
 
         // Assert
-        let fetchDescriptor = FetchDescriptor<Meal>()
-        let remainingMeals = try context.fetch(fetchDescriptor)
-        XCTAssertEqual(remainingMeals.count, 0, "Meal should be deleted when its Recipe is deleted")
+        let remainingMeals = try context.fetch(FetchDescriptor<Meal>())
+        let remainingTodos = try context.fetch(FetchDescriptor<TodoItem>())
+        XCTAssertEqual(remainingMeals.count, 1, "Meal should be preserved")
+        XCTAssertEqual(remainingTodos.count, 1, "Meal's TodoItem should be preserved")
+        XCTAssertNil(meal.recipe)
+        XCTAssertEqual(meal.cachedRecipeTitle, "Test Recipe")
     }
 
     func testComplexDeletionChain() throws {
@@ -88,7 +91,7 @@ final class ModelIntegrityTests: XCTestCase {
         XCTAssertEqual(remainingShoppingItems.count, 0, "ShoppingListItem should be deleted")
     }
 
-    func testDeleteMealCascadesToTodoItemButNotRecipeOrShoppingListItems() throws {
+    func testDeleteMealNullifiesTodoButPreservesRecipeAndShoppingListItems() throws {
         // Arrange
         let user = Fixtures.createUser()
         let recipe = Recipe(title: "Test Recipe", details: "Test Details", owner: user)
@@ -112,19 +115,13 @@ final class ModelIntegrityTests: XCTestCase {
         try context.save()
 
         // Assert
-        let fetchTodoItems = FetchDescriptor<TodoItem>()
-        let fetchRecipes = FetchDescriptor<Recipe>()
-        let fetchShoppingListItems = FetchDescriptor<ShoppingListItem>()
-        let fetchMeals = FetchDescriptor<Meal>()
+        let remainingTodoItems = try context.fetch(FetchDescriptor<TodoItem>())
+        let remainingRecipes = try context.fetch(FetchDescriptor<Recipe>())
+        let remainingShoppingListItems = try context.fetch(FetchDescriptor<ShoppingListItem>())
+        let remainingMeals = try context.fetch(FetchDescriptor<Meal>())
 
-        let remainingTodoItems = try context.fetch(fetchTodoItems)
-        let remainingRecipes = try context.fetch(fetchRecipes)
-        let remainingShoppingListItems = try context.fetch(fetchShoppingListItems)
-        let remainingMeals = try context.fetch(fetchMeals)
-
-        XCTAssertEqual(remainingTodoItems.count, 1, "Only meal's TodoItem should be deleted")
-        XCTAssertEqual(
-            remainingTodoItems.first?.title, "Shopping Todo", "Shopping TodoItem should remain")
+        XCTAssertEqual(remainingTodoItems.count, 2, "Both TodoItems should be preserved")
+        XCTAssertNil(mealTodoItem.meal, "Meal back-reference should be nullified")
         XCTAssertEqual(
             remainingRecipes.count, 1, "Recipe should not be deleted when its Meal is deleted")
         XCTAssertEqual(
@@ -135,7 +132,7 @@ final class ModelIntegrityTests: XCTestCase {
             shoppingListItem.meals.isEmpty, "Meal should be removed from ShoppingListItem")
     }
 
-    func testDeleteTodoItemCascadesToEventsAndNullifiesShoppingItemsAndCategories() throws {
+    func testDeleteTodoItemCascadesToShoppingItemAndEventsButPreservesCategory() throws {
         // Arrange
         let user = Fixtures.createUser()
         let category = TodoItemCategory(name: "Test Category")
@@ -172,13 +169,11 @@ final class ModelIntegrityTests: XCTestCase {
 
         XCTAssertEqual(remainingCategories.count, 1, "Category should not be deleted (nullify)")
         XCTAssertEqual(
-            remainingShoppingItems.count, 1, "ShoppingListItem should not be deleted (nullify)")
+            remainingShoppingItems.count, 0, "ShoppingListItem should be deleted (cascade)")
         XCTAssertEqual(remainingEvents.count, 0, "TodoEvents should be deleted (cascade)")
-        XCTAssertNil(
-            shoppingListItem.todoItem, "TodoItem reference should be nullified in ShoppingListItem")
     }
 
-    func testDeleteShoppingListItemCascadesToTodoItemAndNullifiesMeals() throws {
+    func testDeleteShoppingListItemNullifiesTodoAndMeals() throws {
         // Arrange
         let user = Fixtures.createUser()
         let recipe = Recipe(title: "Test Recipe", details: "Test Details", owner: user)
@@ -209,7 +204,8 @@ final class ModelIntegrityTests: XCTestCase {
         let remainingMeals = try context.fetch(fetchMeals)
         let remainingShoppingItems = try context.fetch(fetchShoppingItems)
 
-        XCTAssertEqual(remainingTodoItems.count, 0, "TodoItem should be deleted (cascade)")
+        XCTAssertEqual(remainingTodoItems.count, 1, "TodoItem should be preserved (nullify)")
+        XCTAssertNil(todoItem.shoppingListItem, "ShoppingListItem back-reference should be nullified")
         XCTAssertEqual(remainingMeals.count, 1, "Meal should not be deleted (nullify)")
         XCTAssertEqual(remainingShoppingItems.count, 0, "ShoppingListItem should be deleted")
         XCTAssertTrue(
@@ -217,7 +213,7 @@ final class ModelIntegrityTests: XCTestCase {
         )
     }
 
-    func testDeleteMealCascadesToTodoItemAndNullifiesRecipeAndShoppingListItems() throws {
+    func testDeleteMealNullifiesTodoRecipeAndShoppingListItems() throws {
         // Arrange
         let user = Fixtures.createUser()
         let recipe = Recipe(title: "Test Recipe", details: "Test Details", owner: user)
@@ -250,7 +246,8 @@ final class ModelIntegrityTests: XCTestCase {
         let remainingShoppingItems = try context.fetch(fetchShoppingItems)
         let remainingMeals = try context.fetch(fetchMeals)
 
-        XCTAssertEqual(remainingTodoItems.count, 0, "TodoItem should be deleted (cascade)")
+        XCTAssertEqual(remainingTodoItems.count, 1, "TodoItem should be preserved (nullify)")
+        XCTAssertNil(todoItem.meal, "Meal back-reference should be nullified")
         XCTAssertEqual(remainingRecipes.count, 1, "Recipe should not be deleted (nullify)")
         XCTAssertEqual(
             remainingShoppingItems.count, 1, "ShoppingListItem should not be deleted (nullify)")
@@ -320,7 +317,7 @@ final class ModelIntegrityTests: XCTestCase {
         XCTAssertEqual(remainingSteps.count, 0, "Recipe steps should be deleted (cascade)")
     }
 
-    func testComplexCascadingDeleteChain() throws {
+    func testRecipeDeletionPreservesLinkedMealAndShoppingGraph() throws {
         // Arrange
         let user = Fixtures.createUser()
         let category = TodoItemCategory(name: "Test Category")
@@ -386,34 +383,21 @@ final class ModelIntegrityTests: XCTestCase {
         let remainingCategories = try context.fetch(fetchCategories)
         let remainingEvents = try context.fetch(fetchEvents)
 
-        // Recipe and its direct children should be deleted
         XCTAssertEqual(remainingRecipes.count, 0, "Recipe should be deleted")
         XCTAssertEqual(remainingIngredients.count, 0, "Ingredients should be deleted (cascade)")
         XCTAssertEqual(remainingSteps.count, 0, "Recipe steps should be deleted (cascade)")
-        XCTAssertEqual(remainingMeals.count, 0, "Meal should be deleted (cascade)")
-
-        // Only the meal's todo item should be deleted (because meal cascades to it)
-        XCTAssertEqual(remainingTodoItems.count, 1, "Only shopping todo item should remain")
-        XCTAssertEqual(
-            remainingTodoItems.first?.title, "Buy ingredients", "Shopping todo item should remain")
-
-        // Shopping list item should remain (nullify relationship with meal)
-        XCTAssertEqual(remainingShoppingItems.count, 1, "Shopping list item should remain")
-        XCTAssertTrue(
-            shoppingListItem.meals.isEmpty, "Meal reference should be removed from shopping item")
-
-        // Category should remain (nullify relationship)
-        XCTAssertEqual(remainingCategories.count, 1, "Category should remain")
-
-        // Only one event should remain (the shopping todo item's event)
-        XCTAssertEqual(remainingEvents.count, 1, "Only shopping todo item's event should remain")
+        XCTAssertEqual(remainingMeals.count, 1, "Meal should be preserved")
+        XCTAssertEqual(remainingTodoItems.count, 2, "Both TodoItems should be preserved")
+        XCTAssertEqual(remainingShoppingItems.count, 1, "Shopping list item should be preserved")
+        XCTAssertEqual(remainingCategories.count, 1, "Category should be preserved")
+        XCTAssertEqual(remainingEvents.count, 2, "Both TodoItems' events should be preserved")
+        XCTAssertNil(meal.recipe)
+        XCTAssertEqual(meal.cachedRecipeTitle, "Test Recipe")
+        XCTAssertTrue(meal.shoppingListItems.contains(shoppingListItem))
+        XCTAssertTrue(shoppingListItem.meals.contains(meal))
     }
 
-    func testOrphanedEntityPrevention() throws {
-        // This test ensures that the relationships are properly maintained
-        // and we don't end up with orphaned entities that cause fatal errors
-
-        // Arrange
+    func testDeleteTodoItemDoesNotLeaveOrphanedShoppingItem() throws {
         let user = Fixtures.createUser()
         let todoItem = TodoItem(title: "Test Todo", details: "Test Details", owner: user)
         let shoppingListItem = ShoppingListItem(name: "Test Item", todoItem: todoItem, owner: user)
@@ -423,33 +407,21 @@ final class ModelIntegrityTests: XCTestCase {
         context.insert(shoppingListItem)
         try context.save()
 
-        // Act - Delete the todo item (this should nullify the shopping item's todoItem reference)
         context.delete(todoItem)
         try context.save()
 
-        // Assert - Verify shopping item remains but todoItem reference is nullified
         let fetchShoppingItems = FetchDescriptor<ShoppingListItem>()
         let remainingShoppingItems = try context.fetch(fetchShoppingItems)
-
-        XCTAssertEqual(
-            remainingShoppingItems.count, 1,
-            "ShoppingListItem should remain when TodoItem is deleted (nullify relationship)")
-        XCTAssertNil(
-            remainingShoppingItems.first?.todoItem,
-            "TodoItem reference should be nullified")
-
-        // Try to access the relationship - this should not cause a fatal error
         let fetchTodoItems = FetchDescriptor<TodoItem>()
         let remainingTodoItems = try context.fetch(fetchTodoItems)
 
-        XCTAssertEqual(remainingTodoItems.count, 0, "No todo items should remain")
-
-        // Verify we can still query without issues
+        XCTAssertEqual(remainingShoppingItems.count, 0, "ShoppingListItem should be cascaded")
+        XCTAssertEqual(remainingTodoItems.count, 0, "TodoItem should be deleted")
         XCTAssertNoThrow(try context.fetch(fetchShoppingItems))
         XCTAssertNoThrow(try context.fetch(fetchTodoItems))
     }
 
-    func testDeleteRecipeCascadesToMealsAndTodoItemsButNotShoppingListItems() throws {
+    func testDeleteRecipePreservesMealTodosAndShoppingListItems() throws {
         // Arrange
         let user = Fixtures.createUser()
         let recipe = Recipe(title: "Test Recipe", details: "Test Details", owner: user)
@@ -482,15 +454,153 @@ final class ModelIntegrityTests: XCTestCase {
         let remainingShoppingListItems = try context.fetch(fetchShoppingListItems)
         let remainingMeals = try context.fetch(fetchMeals)
 
-        XCTAssertEqual(remainingTodoItems.count, 1, "Only meal's TodoItem should be deleted")
-        XCTAssertEqual(
-            remainingTodoItems.first?.title, "Shopping Todo", "Shopping TodoItem should remain")
+        XCTAssertEqual(remainingTodoItems.count, 2, "Both TodoItems should be preserved")
         XCTAssertEqual(remainingRecipes.count, 0, "Recipe should be deleted")
         XCTAssertEqual(
             remainingShoppingListItems.count, 1,
             "ShoppingListItem should not be deleted when its Recipe is deleted")
-        XCTAssertEqual(remainingMeals.count, 0, "Meal should be deleted when its Recipe is deleted")
-        XCTAssertTrue(
-            shoppingListItem.meals.isEmpty, "Meal should be removed from ShoppingListItem")
+        XCTAssertEqual(remainingMeals.count, 1, "Meal should be preserved")
+        XCTAssertNil(meal.recipe)
+        XCTAssertTrue(meal.shoppingListItems.contains(shoppingListItem))
+        XCTAssertTrue(shoppingListItem.meals.contains(meal))
+    }
+
+    // MARK: - Linked Soft-Delete Lifecycle
+
+    func testShoppingItemSoftDeleteAndRestoreKeepsTodoInSync() throws {
+        let user = Fixtures.createUser()
+        let todoItem = TodoItem(title: "Buy Milk", details: "", owner: user)
+        let shoppingItem = ShoppingListItem(name: "Milk", todoItem: todoItem, owner: user)
+        context.insert(user)
+        context.insert(todoItem)
+        context.insert(shoppingItem)
+        try context.save()
+
+        shoppingItem.softDelete(currentUser: user)
+
+        XCTAssertNotNil(shoppingItem.deletedAt)
+        XCTAssertNotNil(todoItem.deletedAt)
+
+        let deletionDate = shoppingItem.deletedAt
+        shoppingItem.softDelete(currentUser: user)
+        XCTAssertEqual(shoppingItem.deletedAt, deletionDate)
+
+        shoppingItem.restore(currentUser: user)
+
+        XCTAssertNil(shoppingItem.deletedAt)
+        XCTAssertNil(todoItem.deletedAt)
+    }
+
+    func testMealSoftDeleteAndRestoreKeepsTodoInSync() throws {
+        let user = Fixtures.createUser()
+        let todoItem = TodoItem(title: "Cook Dinner", details: "", owner: user)
+        let meal = Meal(scalingFactor: 1, todoItem: todoItem, recipe: nil, owner: user)
+        context.insert(user)
+        context.insert(todoItem)
+        context.insert(meal)
+        try context.save()
+
+        meal.softDelete(currentUser: user)
+
+        XCTAssertNotNil(meal.deletedAt)
+        XCTAssertNotNil(todoItem.deletedAt)
+
+        let deletionDate = meal.deletedAt
+        meal.softDelete(currentUser: user)
+        XCTAssertEqual(meal.deletedAt, deletionDate)
+
+        meal.restore(currentUser: user)
+
+        XCTAssertNil(meal.deletedAt)
+        XCTAssertNil(todoItem.deletedAt)
+    }
+
+    func testMigrationRestoresDeletedTodoForActiveShoppingItem() throws {
+        let user = Fixtures.createUser()
+        let todoItem = TodoItem(title: "Buy Milk", details: "", owner: user)
+        let shoppingItem = ShoppingListItem(name: "Milk", todoItem: todoItem, owner: user)
+        todoItem.deletedAt = Date()
+        shoppingItem.deletedAt = nil
+        context.insert(user)
+        context.insert(todoItem)
+        context.insert(shoppingItem)
+        try context.save()
+
+        MigrationManager.migrate(in: context, currentUser: user)
+
+        XCTAssertNil(shoppingItem.deletedAt)
+        XCTAssertNil(todoItem.deletedAt)
+    }
+
+    func testMigrationSoftDeletesActiveTodoForDeletedShoppingItem() throws {
+        let user = Fixtures.createUser()
+        let todoItem = TodoItem(title: "Buy Milk", details: "", owner: user)
+        let shoppingItem = ShoppingListItem(name: "Milk", todoItem: todoItem, owner: user)
+        todoItem.deletedAt = nil
+        shoppingItem.deletedAt = Date()
+        context.insert(user)
+        context.insert(todoItem)
+        context.insert(shoppingItem)
+        try context.save()
+
+        MigrationManager.migrate(in: context, currentUser: user)
+
+        XCTAssertNotNil(shoppingItem.deletedAt)
+        XCTAssertNotNil(todoItem.deletedAt)
+    }
+
+    func testMigrationRestoresDeletedTodoForActiveMeal() throws {
+        let user = Fixtures.createUser()
+        let todoItem = TodoItem(title: "Cook Dinner", details: "", owner: user)
+        let meal = Meal(scalingFactor: 1, todoItem: todoItem, recipe: nil, owner: user)
+        todoItem.deletedAt = Date()
+        meal.deletedAt = nil
+        context.insert(user)
+        context.insert(todoItem)
+        context.insert(meal)
+        try context.save()
+
+        MigrationManager.migrate(in: context, currentUser: user)
+
+        XCTAssertNil(meal.deletedAt)
+        XCTAssertNil(todoItem.deletedAt)
+    }
+
+    func testMigrationSoftDeletesActiveTodoForDeletedMeal() throws {
+        let user = Fixtures.createUser()
+        let todoItem = TodoItem(title: "Cook Dinner", details: "", owner: user)
+        let meal = Meal(scalingFactor: 1, todoItem: todoItem, recipe: nil, owner: user)
+        todoItem.deletedAt = nil
+        meal.deletedAt = Date()
+        context.insert(user)
+        context.insert(todoItem)
+        context.insert(meal)
+        try context.save()
+
+        MigrationManager.migrate(in: context, currentUser: user)
+
+        XCTAssertNotNil(meal.deletedAt)
+        XCTAssertNotNil(todoItem.deletedAt)
+    }
+
+    func testMigrationLeavesConsistentPairsAndOrphanedItemsUnchanged() throws {
+        let user = Fixtures.createUser()
+        let todoItem = TodoItem(title: "Buy Milk", details: "", owner: user)
+        let shoppingItem = ShoppingListItem(name: "Milk", todoItem: todoItem, owner: user)
+        let deletionDate = Date().addingTimeInterval(-3600)
+        todoItem.deletedAt = deletionDate
+        shoppingItem.deletedAt = deletionDate
+        let orphanedItem = ShoppingListItem(name: "Bread", todoItem: nil, owner: user)
+        context.insert(user)
+        context.insert(todoItem)
+        context.insert(shoppingItem)
+        context.insert(orphanedItem)
+        try context.save()
+
+        MigrationManager.migrate(in: context, currentUser: user)
+
+        XCTAssertEqual(todoItem.deletedAt, deletionDate)
+        XCTAssertEqual(shoppingItem.deletedAt, deletionDate)
+        XCTAssertNil(orphanedItem.deletedAt)
     }
 }

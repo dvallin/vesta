@@ -135,6 +135,90 @@ class CleanupServiceTests: XCTestCase {
             "Restored meal should have been pushed to the server")
     }
 
+    // MARK: - Linked deletion lifecycle
+
+    func testShoppingDeleteUndoRestoresLinkedTodo() throws {
+        let todoItem = Fixtures.todoItem(title: "Buy Milk", details: "", owner: currentUser)
+        let shoppingItem = Fixtures.shoppingListItem(
+            name: "Milk", todoItem: todoItem, owner: currentUser)
+        context.insert(todoItem)
+        context.insert(shoppingItem)
+        try context.save()
+        let viewModel = ShoppingListViewModel()
+        viewModel.configureContext(context, auth, syncService)
+
+        viewModel.deleteItem(shoppingItem) { _, _ in }
+        XCTAssertNotNil(shoppingItem.deletedAt)
+        XCTAssertNotNil(todoItem.deletedAt)
+
+        viewModel.undoDeleteItem(shoppingItem, id: UUID())
+
+        XCTAssertNil(shoppingItem.deletedAt)
+        XCTAssertNil(todoItem.deletedAt)
+    }
+
+    func testMealDeleteUndoRestoresLinkedTodo() throws {
+        let todoItem = Fixtures.todoItem(title: "Cook Dinner", details: "", owner: currentUser)
+        let meal = Fixtures.dinner(todoItem: todoItem, owner: currentUser)
+        context.insert(todoItem)
+        context.insert(meal)
+        try context.save()
+        let viewModel = MealPlanViewModel()
+        viewModel.configureContext(context, auth, syncService: syncService)
+
+        viewModel.deleteMeal(meal) { _, _ in }
+        XCTAssertNotNil(meal.deletedAt)
+        XCTAssertNotNil(todoItem.deletedAt)
+
+        viewModel.undoMealDeletion(meal, id: UUID())
+
+        XCTAssertNil(meal.deletedAt)
+        XCTAssertNil(todoItem.deletedAt)
+    }
+
+    func testShoppingDeleteWithoutTodoSoftDeletesItem() throws {
+        let shoppingItem = Fixtures.shoppingListItem(
+            name: "Milk", todoItem: nil, owner: currentUser)
+        context.insert(shoppingItem)
+        try context.save()
+        let viewModel = ShoppingListViewModel()
+        viewModel.configureContext(context, auth, syncService)
+
+        viewModel.deleteItem(shoppingItem) { _, _ in }
+
+        XCTAssertNotNil(shoppingItem.deletedAt)
+    }
+
+    func testMealDeleteWithoutTodoSoftDeletesMeal() throws {
+        let meal = Fixtures.dinner(todoItem: nil, owner: currentUser)
+        context.insert(meal)
+        try context.save()
+        let viewModel = MealPlanViewModel()
+        viewModel.configureContext(context, auth, syncService: syncService)
+
+        viewModel.deleteMeal(meal) { _, _ in }
+
+        XCTAssertNotNil(meal.deletedAt)
+    }
+
+    func testRestoreShoppingItemAlsoRestoresLinkedTodo() async throws {
+        let todoItem = Fixtures.todoItem(title: "Buy Milk", details: "", owner: currentUser)
+        let shoppingItem = Fixtures.shoppingListItem(
+            name: "Milk", todoItem: todoItem, owner: currentUser)
+        todoItem.deletedAt = Date()
+        shoppingItem.deletedAt = Date()
+        context.insert(todoItem)
+        context.insert(shoppingItem)
+        try context.save()
+
+        let restored = await cleanupService.restoreItem(
+            uid: shoppingItem.uid, currentUser: currentUser)
+
+        XCTAssertTrue(restored)
+        XCTAssertNil(shoppingItem.deletedAt)
+        XCTAssertNil(todoItem.deletedAt)
+    }
+
     // MARK: - Helpers
 
     private func fetchMeal(uid: String) throws -> Meal? {

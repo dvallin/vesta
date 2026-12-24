@@ -190,7 +190,7 @@ import SwiftUI
             NotificationManager.shared.cancelNotification(for: todoItem)
         }
 
-        meal.todoItem?.softDelete(currentUser: currentUser)
+        meal.softDelete(currentUser: currentUser)
 
         if saveContext() {
             Task { await syncService?.pushLocalChanges() }

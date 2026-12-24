@@ -51,6 +51,51 @@ struct TodoItemDetailView: View {
                     ignoreTimeComponent: $viewModel.tempIgnoreTimeComponent
                 )
 
+                if viewModel.tempDueDate != nil {
+                    Section {
+                        Toggle(
+                            NSLocalizedString(
+                                "Reschedule this occurrence",
+                                comment: "Toggle to move only the current occurrence"),
+                            isOn: Binding(
+                                get: { viewModel.tempRescheduleDate != nil },
+                                set: { isOn in
+                                    viewModel.tempRescheduleDate =
+                                        isOn
+                                        ? (viewModel.item.rescheduleDate ?? viewModel.tempDueDate)
+                                        : nil
+                                }
+                            )
+                        )
+                        if let rescheduleDate = viewModel.tempRescheduleDate {
+                            DatePicker(
+                                NSLocalizedString(
+                                    "Reschedule Date",
+                                    comment: "Reschedule date picker label"),
+                                selection: Binding(
+                                    get: { rescheduleDate },
+                                    set: { newValue in
+                                        viewModel.tempRescheduleDate =
+                                            DateUtils.preserveTime(
+                                                from: viewModel.tempDueDate, applying: newValue)
+                                            ?? newValue
+                                    }
+                                ),
+                                displayedComponents: [.date]
+                            )
+                        }
+                    } header: {
+                        Text(
+                            NSLocalizedString(
+                                "Reschedule", comment: "Reschedule section header"))
+                    } footer: {
+                        Text(
+                            NSLocalizedString(
+                                "Moves only this occurrence. The repeat schedule stays unchanged.",
+                                comment: "Reschedule section footer"))
+                    }
+                }
+
                 PriorityCategorySection(
                     priority: $viewModel.tempPriority,
                     category: $viewModel.tempCategory,
@@ -109,6 +154,10 @@ struct TodoItemDetailView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .onChange(of: viewModel.tempDueDate) { _, _ in
+                // Mirrors TodoItem.setDueDate, which clears a stale reschedule.
+                viewModel.tempRescheduleDate = nil
+            }
             .toolbar {
                 #if os(iOS)
                     ToolbarItem(placement: .navigationBarLeading) {

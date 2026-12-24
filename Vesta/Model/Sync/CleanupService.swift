@@ -268,13 +268,11 @@ class CleanupService: ObservableObject {
         deletedBefore cutoffDate: Date
     ) -> Int {
         do {
-            let descriptor = FetchDescriptor<T>(
-                predicate: #Predicate<T> { entity in
-                    entity.deletedAt != nil
-                }
-            )
-
-            let expired = try modelContext.fetch(descriptor).filter { entity in
+            // Fetch without predicate to avoid #Predicate macro issues with generic types in Release builds
+            let descriptor = FetchDescriptor<T>()
+            let allEntities = try modelContext.fetch(descriptor)
+            
+            let expired = allEntities.filter { entity in
                 guard let deletedAt = entity.deletedAt else { return false }
                 return deletedAt < cutoffDate
             }
@@ -309,13 +307,13 @@ class CleanupService: ObservableObject {
             }
 
             // Fetch completed todos that are not already soft deleted
-            let descriptor = FetchDescriptor<TodoItem>(
-                predicate: #Predicate<TodoItem> { todo in
-                    todo.isCompleted && todo.deletedAt == nil
-                }
-            )
-
-            let completedTodos = try modelContext.fetch(descriptor)
+            // Fetch without predicate to avoid potential issues with optional property comparisons
+            let descriptor = FetchDescriptor<TodoItem>()
+            let allTodos = try modelContext.fetch(descriptor)
+            
+            let completedTodos = allTodos.filter { todo in
+                todo.isCompleted && todo.deletedAt == nil
+            }
 
             // Filter todos that have been completed for more than 90 days
             let todosToSoftDelete = completedTodos.filter { todo in
@@ -344,13 +342,15 @@ class CleanupService: ObservableObject {
         cleanupThreshold: TimeInterval
     ) -> [SoftDeletedItem] {
         do {
-            let descriptor = FetchDescriptor<T>(
-                predicate: #Predicate<T> { entity in
-                    entity.deletedAt != nil
-                }
-            )
+            // Fetch without predicate to avoid #Predicate macro issues with generic types in Release builds
+            let descriptor = FetchDescriptor<T>()
+            let allEntities = try modelContext.fetch(descriptor)
+            
+            let softDeleted = allEntities.filter { entity in
+                entity.deletedAt != nil
+            }
 
-            return try modelContext.fetch(descriptor).map { entity in
+            return softDeleted.map { entity in
                 SoftDeletedItem(entity: entity, cleanupThreshold: cleanupThreshold)
             }
         } catch {
@@ -379,13 +379,13 @@ class CleanupService: ObservableObject {
         of type: T.Type, uid: String, currentUser: User
     ) -> Bool {
         do {
-            let descriptor = FetchDescriptor<T>(
-                predicate: #Predicate<T> { entity in
-                    entity.uid == uid && entity.deletedAt != nil
-                }
-            )
-
-            if let entity = try modelContext.fetch(descriptor).first {
+            // Fetch without predicate to avoid #Predicate macro issues with generic types in Release builds
+            let descriptor = FetchDescriptor<T>()
+            let allEntities = try modelContext.fetch(descriptor)
+            
+            if let entity = allEntities.first(where: { entity in
+                entity.uid == uid && entity.deletedAt != nil
+            }) {
                 entity.restore(currentUser: currentUser)
                 logger.debug("Restored \(String(describing: type)) with UID \(uid)")
                 return true
@@ -416,13 +416,13 @@ class CleanupService: ObservableObject {
         of type: T.Type, uid: String
     ) -> Bool {
         do {
-            let descriptor = FetchDescriptor<T>(
-                predicate: #Predicate<T> { entity in
-                    entity.uid == uid && entity.deletedAt != nil
-                }
-            )
-
-            if let entity = try modelContext.fetch(descriptor).first {
+            // Fetch without predicate to avoid #Predicate macro issues with generic types in Release builds
+            let descriptor = FetchDescriptor<T>()
+            let allEntities = try modelContext.fetch(descriptor)
+            
+            if let entity = allEntities.first(where: { entity in
+                entity.uid == uid && entity.deletedAt != nil
+            }) {
                 modelContext.delete(entity)
                 logger.debug("Hard deleted \(String(describing: type)) with UID \(uid)")
                 return true
